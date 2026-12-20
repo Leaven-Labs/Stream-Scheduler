@@ -81,6 +81,7 @@ QLabel#caps {{ font-size: 11px; font-weight: 700; color: {c['sub']}; }}
 QLabel#small {{ font-size: 12px; color: {c['sub']}; }}
 QLabel#sub, QLabel#hint {{ color: {c['sub']}; }}
 QLabel#strong {{ font-weight: 600; }}
+QLabel#warn {{ color: {c['warn']}; }}
 QLabel#error {{ color: {c['no']}; }}
 QLabel#good {{ color: {c['ok']}; font-weight: 600; }}
 QLabel#stepnum {{ background: {c['line']}; color: {c['sub']}; border-radius: 11px; font-weight: 700;

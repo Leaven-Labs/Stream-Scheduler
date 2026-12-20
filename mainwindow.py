@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFile
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 import autostart
+import churchui
 import engine
 import facebook
 import net
@@ -858,6 +859,7 @@ class SettingsPage(Page):
                               ("Animations", "A page fades in, the next stream glows softly, and a light runs "
                                "along the top while the app is working. Switch off for a still window.", moves),
                               ("Times", "How times are shown, and written by {time}.", clock)])
+        self.col.addWidget(churchui.ChurchYearSection(self.store, self.window_.side_status))
         self.section("Running in the background", [
             ("Keep running when the window is closed",
              "The app stays in the tray (menu bar) so streams are still scheduled.", tray),
@@ -873,7 +875,7 @@ class SettingsPage(Page):
         self.section("Your data", [
             ("Settings and history", f"{paths.data_dir()}\nNo passwords or tokens are in this folder.", folder),
             ("Backup", "One file with your schedules, destinations, history and settings, to keep or to move to "
-             "another computer. Sign-ins and thumbnail pictures are not in it.", backup),
+             "another computer. Your season and feast day pictures are in it; sign-ins are not.", backup),
             ("Sign-ins", f"Kept in {self.vault.where()}. Remove a destination to delete its sign-in.", None)])
         self.section("About", [
             (f"{paths.APP_NAME} {paths.VERSION}", f"{paths.COPYRIGHT}. Published by {paths.PUBLISHER}. "
@@ -985,7 +987,7 @@ class SettingsPage(Page):
                                                    "this computer with the backup's?\n\nWhat is here now is lost."):
             return
         try:
-            self.store.restore(path)
+            gaps = self.store.restore(path)
         except (OSError, ValueError) as exc:
             ui.tell(self, "Restore", f"Nothing was changed. {exc}")
             return
@@ -993,7 +995,10 @@ class SettingsPage(Page):
             self.vault.has(d["id"], n) for n in vault_module.SECRETS.get(d["kind"], []))]
         ui.apply_theme(QApplication.instance(), self.store.settings["theme"])
         self.window_.refresh()
+        names = churchui.slot_names(self.store.settings["church_year"].get("tradition") or "")
         ui.tell(self, "Restore", "Restored." + (
+            "\n\nThese pictures were not in the backup, so their places are empty: "
+            + ", ".join(names.get(slot, slot) for slot in gaps) + "." if gaps else "") + (
             "\n\nThese destinations have no sign-in on this computer. Open Destinations and click Reconnect "
             "on each: " + ", ".join(lost) + "." if lost else "") + (
             "\n\nThe ways to be told (Alerts) also need their keys again: use Change on each."
