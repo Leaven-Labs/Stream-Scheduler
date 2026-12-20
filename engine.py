@@ -4,12 +4,16 @@ run_due() is called every minute while the app runs (and by `app.py --run` from 
 scheduler). It is safe to call again and again: a stream that was created at a destination is
 written to the history at once and is never created twice.
 """
+import os
+import re
 from datetime import datetime, time, timedelta
 
+import churchyear
 import facebook
 import net
 import obs
 import obslaunch
+import pictures
 import recurrence
 import titles
 import vault as vault_module
@@ -22,6 +26,7 @@ from store import new_id
 MIN_AHEAD = timedelta(minutes=12)    # Facebook refuses a start less than 10 minutes away
 MAX_AHEAD = timedelta(days=7)        # ... or more than 7 days away
 RETRY_AFTER = timedelta(minutes=15)  # wait this long before trying a failed one again
+BANNER_REFUSED_WAIT = timedelta(hours=24)   # YouTube said no (403) or the quota is used up: not before tomorrow
 LOOK_AHEAD = timedelta(days=28)
 # The kinds of destination in use. Facebook is switched off: it no longer lets an app like this one
 # schedule a live video with the Page's persistent stream key. Its code (facebook.py) is kept.
@@ -34,6 +39,72 @@ class Waiting(net.ApiError):
     """Not a failure yet: a website waits for the YouTube stream whose link it shows."""
 
 
+def church_day(store, when):
+    """The church-year day of a service at `when` (churchyear.day), or None when no tradition is set."""
+    church = store.settings.get("church_year") or {}
+    if not church.get("tradition"):
+        return None
+    return churchyear.day(church["tradition"], when, church.get("orthodox_calendar", "new"))
+
+
+def follows_church_year(schedule, date_key):
+    """Whether the stream of `date_key` takes the church year's picture: this one stream's own choice
+    when it has one, else the schedule's."""
+    over = schedule.get("overrides", {}).get(date_key, {})
+    if "church_year" in over:
+        return bool(over["church_year"])
+    return bool(schedule.get("follow_church_year", False))
+
+
+def picture_for(store, schedule, when):
+    """The picture of the stream at `when`: {"path", "why", "day"}. Chosen for this stream, else (when the
+    schedule follows the church year) the feast's, then the season's picture, else the schedule's own."""
+    key = recurrence.date_key(when)
+    chosen = schedule.get("overrides", {}).get(key, {}).get("thumbnail")
+    day = church_day(store, when) if follows_church_year(schedule, key) or chosen else None
+    if chosen:
+        return {"path": chosen, "why": "Chosen for this stream", "day": day}
+    own = schedule.get("thumbnail", "")
+    if not follows_church_year(schedule, key) or not day:
+        return {"path": own, "why": "The schedule's own" if own else "YouTube's own picture", "day": day}
+    slots = (store.settings.get("church_year") or {}).get("thumbnails") or {}
+    missing = ""
+    for slot, name in ((day["feast"], day["feast_name"]), (day["picture_season"], day["season_name"])):
+        if not slot or not slots.get(slot):
+            continue
+        if pictures.exists(slots[slot]):
+            why = f"{name} picture" + (f" (the {missing} picture is missing)" if missing else "")
+            return {"path": pictures.path(slots[slot]), "why": why, "day": day}
+        missing = missing or name
+    why = f"No {day['season_name']} picture: " + ("the schedule's own" if own else "YouTube's own picture")
+    if missing:
+        why += f" (the {missing} picture is missing)"
+    return {"path": own, "why": why, "day": day}
+
+
+def picture_id(path):
+    """What an entry records of the picture it sent: the file's name for a picture in the app's own folder
+    (so the data folder moving to another PC changes nothing), else the path."""
+    if path and os.path.dirname(os.path.abspath(path)) == os.path.abspath(pictures.folder()):
+        return os.path.basename(path)
+    return path
+
+
+def same_picture(recorded, path):
+    """Whether the entry's recorded picture is `path`'s. Names are hashes of the content, so a picture of the
+    app's folder is the same one under any data folder (an older entry holds its full path)."""
+    now = picture_id(path)
+    return recorded == path or (now != path and os.path.basename(recorded) == now)
+
+
+def picture_file(recorded):
+    """The absolute path of the picture an entry recorded: a bare name is one of the app's own pictures, a
+    path is itself, "" is no picture."""
+    if not recorded:
+        return ""
+    return recorded if os.path.dirname(recorded) else pictures.path(recorded)
+
+
 def text_for(store, schedule, when):
     """(title, description, overridden) of the stream at `when`: the schedule's templates with the date
     filled in, unless the user typed other words for this one date."""
@@ -41,9 +112,16 @@ def text_for(store, schedule, when):
     clock = store.settings.get("clock", "12")
     more = {"series": schedule.get("series", ""), "note": over.get("note", ""),
             "number": recurrence.number(schedule, when)}
+    day = church_day(store, when)
+    if day:
+        more.update(season=day["season_name"], feast=day["name"])
     fill = lambda text: titles.render(text, when, schedule.get("date_format", "long"), clock, more)
     title = " ".join(fill(over["title"] if over.get("title") else schedule.get("title", "")).split())
-    description = fill(over["description"] if "description" in over else schedule.get("description", "")).strip()
+    template = over["description"] if "description" in over else schedule.get("description", "")
+    description = fill(template).strip()
+    if day and re.search(r"\{(season|feast)\}", template or "", re.I):
+        # an empty {season} or {feast} leaves a gap: close it, line by line
+        description = "\n".join(re.sub(r" {2,}", " ", line) for line in description.split("\n"))
     return title, description, bool(over.get("title") or "description" in over or over.get("time")
                                     or over.get("note") or over.get("thumbnail"))
 
@@ -64,14 +142,14 @@ def upcoming(store, now=None, limit=12):
             if when <= now:
                 continue
             title, description, overridden = text_for(store, schedule, when)
+            picture = picture_for(store, schedule, when)
             targets = [(dest, store.entry(schedule["id"], key, dest["id"]))
                        for dest in (store.destination(i) for i in schedule.get("destinations", []))
                        if dest and dest["kind"] in ENABLED]
             targets.sort(key=lambda t: t[0]["kind"] != "youtube")  # YouTube first: a website shows its link
             items.append({"schedule": schedule, "when": when, "date": key, "title": title,
                           "description": description, "overridden": overridden,
-                          "thumbnail": schedule.get("overrides", {}).get(key, {}).get("thumbnail")
-                          or schedule.get("thumbnail", ""),
+                          "thumbnail": picture["path"], "picture_why": picture["why"], "church": church_day(store, when),
                           "skipped": bool(schedule.get("overrides", {}).get(key, {}).get("skip")),
                           "create_at": recurrence.create_at(schedule, when), "targets": targets})
     items.sort(key=lambda item: item["when"])
@@ -152,9 +230,9 @@ def create(store, vault, item, dest, now=None, update=False):
             options = youtube_options(schedule, dest, item.get("thumbnail", ""))
             exists = update and old.get("status") == "created" and youtube.broadcast(token, old["remote_id"])
             if exists:
-                note = youtube.update_broadcast(token, old["remote_id"], item["title"], item["description"],
+                done = youtube.update_broadcast(token, old["remote_id"], item["title"], item["description"],
                                                 start, options)
-                made = {"id": old["remote_id"], "url": old["url"], "note": note}
+                made = {"id": old["remote_id"], "url": old["url"], **done}
             else:
                 made = youtube.create_broadcast(token, item["title"], item["description"], start, options)
         elif dest["kind"] == "facebook":
@@ -172,6 +250,11 @@ def create(store, vault, item, dest, now=None, update=False):
         else:
             raise net.ApiError(f"Unknown kind of destination: {dest['kind']}")
         entry.update(status="created", remote_id=made["id"], url=made["url"], note=made["note"])
+        if dest["kind"] == "youtube":
+            entry["picture"] = picture_id(item.get("thumbnail", ""))
+            entry["picture_why"] = item.get("picture_why", "")
+            entry["picture_ok"] = made.get("picture_ok")
+            entry["picture_note"] = made.get("picture_note", "")
         for key in ("redo", "told"):
             entry.pop(key, None)
         if dest["kind"] == "youtube" and old.get("url") and old["url"] != made["url"]:
@@ -208,7 +291,149 @@ def run_due(store, vault, now=None):
             if entry and now - datetime.fromisoformat(entry["at"]) < RETRY_AFTER:
                 continue
             done.append(create(store, vault, item, dest, now))
+    refresh_pictures(store, vault, now)
     return done
+
+
+def refresh_pictures(store, vault, now=None):
+    """Send a picture again to the coming YouTube streams whose picture has changed since they were made.
+    Streams made before pictures were tracked (no "picture" in the entry) are left alone. A failure is noted
+    and the old picture stays on record, so the next round tries again. Returns the entries touched."""
+    now = now or datetime.now()
+    touched = []
+    for item in upcoming(store, now, limit=1000):
+        if item["skipped"] or item["when"] - now < MIN_AHEAD:
+            continue
+        for dest, _ in item["targets"]:
+            entry = store.entry(item["schedule"]["id"], item["date"], dest["id"])
+            if (dest["kind"] != "youtube" or not entry or entry["status"] != "created"
+                    or "picture" not in entry or same_picture(entry["picture"], item["thumbnail"])):
+                continue
+            wait = BANNER_REFUSED_WAIT if entry.get("picture_slow") else RETRY_AFTER
+            if entry.get("picture_tried") and now - datetime.fromisoformat(entry["picture_tried"]) < wait:
+                continue   # a failed try waits, like every retry: thumbnails.set costs YouTube quota
+            try:
+                token = youtube.access_token(dest["client_id"], vault.get(dest["id"], "client_secret"),
+                                             vault.get(dest["id"], "refresh_token"))
+                try:
+                    youtube.set_thumbnail(token, entry["remote_id"], item["thumbnail"])
+                except OSError as exc:
+                    raise net.ApiError(f"The thumbnail could not be read ({exc}).") from None
+                except net.ApiError as exc:
+                    raise net.ApiError(f"The thumbnail could not be set ({exc}).", exc.status, exc.reason) from None
+                entry["picture"] = picture_id(item["thumbnail"])
+                entry["picture_why"] = item.get("picture_why", "")
+                entry["picture_ok"] = True
+                entry["picture_note"] = ""
+                if entry.pop("picture_tried", None):
+                    entry["note"] = ""   # the note of the failed tries is out of date now
+                entry.pop("picture_slow", None)
+            except (net.ApiError, vault_module.VaultError) as exc:
+                entry["note"] = str(exc)
+                entry["picture_tried"] = now.strftime("%Y-%m-%dT%H:%M:%S")
+                entry["picture_slow"] = isinstance(exc, net.ApiError) and (
+                    exc.status == 403 or exc.reason in ("quotaExceeded", "dailyLimitExceeded"))
+            touched.append(entry)
+    if touched:
+        store.save()
+    return touched
+
+
+def _banner_entry(dest, now, date, title, status, note):
+    return {"id": new_id(), "schedule_id": "", "schedule_name": "Channel banner", "date": date,
+            "when": now.strftime("%Y-%m-%dT%H:%M"), "destination_id": dest["id"],
+            "destination_name": dest["name"], "kind": "banner", "title": title,
+            "at": now.strftime("%Y-%m-%dT%H:%M:%S"), "attempts": 1, "status": status,
+            "remote_id": "", "url": "", "note": note}
+
+
+def _banner_attempt(store, entry):
+    """Count the tries at one banner change, and keep "told" so a refusal is reported once."""
+    old = store.entry("", entry["date"], entry["destination_id"])
+    if old and old["kind"] == "banner" and old["status"] == "failed" and old["title"] == entry["title"]:
+        entry["attempts"] = old.get("attempts", 1) + 1
+        if old.get("told"):
+            entry["told"] = True
+
+
+def banner_due(store, vault, now=None):
+    """Keep each chosen YouTube channel's banner in step with the church season of today (the season's
+    picture, else the everyday one, else the banner is left as it is). Switched off, or with no tradition,
+    the channel's own banner from before is put back, once. Returns the history entries made.
+    A refusal by YouTube is recorded and tried again after RETRY_AFTER; it never stops anything else."""
+    now = now or datetime.now()
+    church = store.settings.get("church_year") or {}
+    tradition = church.get("tradition")
+    chosen = church.get("banner_channels") or []
+    today = now.date()
+    season = None
+    if tradition:
+        season = next(iter(churchyear.seasons(tradition, today, today, church.get("orthodox_calendar", "new"))), None)
+    made = []
+    for dest in store.destinations:
+        if dest["kind"] != "youtube":
+            continue
+        on = bool(tradition) and dest["id"] in chosen
+        if not on and not dest.get("banner_last") and "banner_original" not in dest:
+            continue
+        wait = BANNER_REFUSED_WAIT if dest.get("banner_slow") else RETRY_AFTER
+        if dest.get("banner_tried") and now - datetime.fromisoformat(dest["banner_tried"]) < wait:
+            continue
+        if on:
+            season_id, season_name, first = season[:3] if season else ("everyday", "Everyday", today)
+            name = next((n for n in ((church.get("banners") or {}).get(season_id) if season else "",
+                                     church.get("banner_everyday")) if pictures.exists(n)), "")
+            key = f"{season_id}:{first.isoformat()}:{name}" if season else f"everyday:{name}"
+            if not name or key == dest.get("banner_last"):
+                continue
+            entry = _banner_entry(dest, now, first.isoformat(), f"{season_name} banner", "failed", "")
+        elif not dest.get("banner_last"):   # nothing was ever changed (the first try failed): just forget it
+            for gone in ("banner_original", "banner_tried", "banner_slow", "banner_uploaded"):
+                dest.pop(gone, None)
+            store.save()
+            continue
+        else:
+            entry = _banner_entry(dest, now, today.isoformat(), "Original banner put back", "failed", "")
+        try:
+            token = youtube.access_token(dest["client_id"], vault.get(dest["id"], "client_secret"),
+                                         vault.get(dest["id"], "refresh_token")) \
+                if on or dest.get("banner_original") else ""
+            if on:
+                if "banner_original" not in dest:   # the first time: remember the banner to put back
+                    dest["banner_original"] = youtube.current_banner(token)[1]["image"].get(
+                        "bannerExternalUrl", "")
+                sent = dest.get("banner_uploaded") or {}
+                if sent.get("key") != key:   # a retry does not send the picture again: that costs quota
+                    sent = dest["banner_uploaded"] = {"key": key, "url": youtube.upload_banner(
+                        token, pictures.path(name))}
+                youtube.point_banner(token, sent["url"])
+                dest["banner_last"] = key
+                dest.pop("banner_uploaded", None)
+            elif dest.get("banner_original"):
+                youtube.point_banner(token, dest["banner_original"])
+                entry["note"] = "The channel's own banner is back."
+            else:
+                entry["title"] = "Channel banner left as it is"
+                entry["note"] = ("The channel had no banner before; YouTube cannot remove one, "
+                                 "so the last one stays.")
+            if not on:
+                for gone in ("banner_last", "banner_original", "banner_uploaded"):
+                    dest.pop(gone, None)
+            dest.pop("banner_tried", None)
+            dest.pop("banner_slow", None)
+            entry["status"] = "created"
+        except (net.ApiError, vault_module.VaultError) as exc:
+            entry["note"] = str(exc)
+            dest["banner_tried"] = now.strftime("%Y-%m-%dT%H:%M:%S")
+            dest["banner_slow"] = exc.status == 403 or exc.reason in ("quotaExceeded", "dailyLimitExceeded") \
+                if isinstance(exc, net.ApiError) else False
+        except Exception as exc:   # a bug must not stop the other channels
+            entry["note"] = f"Unexpected error: {type(exc).__name__}: {exc}"
+            dest["banner_tried"] = now.strftime("%Y-%m-%dT%H:%M:%S")
+        _banner_attempt(store, entry)
+        store.put_entry(entry)
+        made.append(entry)
+    return made
 
 
 def verify(store, vault, now=None):
@@ -579,7 +804,10 @@ def preview(store, schedule, count=3, now=None):
     clock = store.settings.get("clock", "12")
     streams = []
     for when in recurrence.occurrences(schedule, now, now + timedelta(days=366))[:count]:
-        title, description, _ = text_for(store, schedule, when)
+        other = schedule.get("overrides", {}).get(recurrence.date_key(when), {}).get("time")
+        at = datetime.combine(when.date(), recurrence.parse_time(other)) if other else when
+        title, description, _ = text_for(store, schedule, at)
+        picture = picture_for(store, schedule, at)
         dests = [d for d in (store.destination(i) for i in schedule.get("destinations", []))
                  if d and d["kind"] in ENABLED]
         dests.sort(key=lambda d: d["kind"] != "youtube")
@@ -591,7 +819,7 @@ def preview(store, schedule, count=3, now=None):
         for dest in dests:
             o = dest.get("options", {})
             if dest["kind"] == "youtube":
-                o = youtube_options(schedule, dest, schedule.get("thumbnail", ""))
+                o = youtube_options(schedule, dest, picture["path"])
                 lines = [("Who can watch", o.get("privacy", "public").capitalize()),
                          ("Starts (UTC, as YouTube is told)", recurrence.to_utc(when).strftime("%Y-%m-%d %H:%M")),
                          ("Stream key", o.get("stream_title") or "chosen in YouTube Studio"),
@@ -602,7 +830,7 @@ def preview(store, schedule, count=3, now=None):
                          ("Category", dict(youtube.CATEGORIES).get(str(o.get("category") or ""), "YouTube's own choice")),
                          ("Playlist", youtube.playlist_id(o.get("playlist", "")) or
                           ("Not understood: paste the playlist's link" if o.get("playlist") else "None")),
-                         ("Thumbnail", o["thumbnail"] or "YouTube's own picture")]
+                         ("Thumbnail", picture["why"] + (": " + os.path.basename(o["thumbnail"]) if o["thumbnail"] else ""))]
                 if o["thumbnail"] and youtube.thumbnail_problem(o["thumbnail"]):
                     problems.append(youtube.thumbnail_problem(o["thumbnail"]))
             elif dest["kind"] == "wix":
@@ -616,5 +844,5 @@ def preview(store, schedule, count=3, now=None):
             shown.append({"name": dest["name"], "kind": dest["kind"], "lines": lines})
         streams.append({"when": when, "create_at": recurrence.create_at(schedule, when), "title": title,
                         "description": description, "problems": problems, "destinations": shown,
-                        "clock": clock})
+                        "clock": clock, "picture": picture["path"]})
     return streams

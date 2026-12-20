@@ -8,7 +8,8 @@ stream already in the title, shows the coming stream on your website, and tells 
 > opened) before each service, and the optional Unattended PC settings on Windows. The look of 0.0.7
 > is not yet seen on a real Windows PC or Mac. New since 0.0.5 and **not yet confirmed on real accounts**: alerts (email, Discord, Slack,
 > Pushover), thumbnails, playlists and the other YouTube settings, cancelling a stream, WordPress and
-> webhook destinations, and the notice of new versions. Please report what you find.
+> webhook destinations, and the notice of new versions. New and **not yet confirmed on a real channel**:
+> church year pictures, and the channel banner that changes with the season. Please report what you find.
 
 ![Upcoming streams](docs/upcoming-dark.png)
 
@@ -48,6 +49,11 @@ stream already in the title, shows the coming stream on your website, and tells 
   for streaming, the screen locked right after it, and the computer woken from sleep before streams, so
   the app and OBS get ready with nobody there. A guide explains what it changes and its risks first:
   see [SECURITY.md](SECURITY.md#unattended-pc-windows).
+- **Church year pictures.** Choose your church's calendar (Lutheran three-year or one-year, Roman
+  Catholic, Anglican / Episcopal, Methodist, Presbyterian / Reformed or Orthodox), then give each season
+  and feast day a picture of your own. Each stream gets the picture of its service date, and `{season}`
+  and `{feast}` can be used in titles. If you like, the channel banner changes with the season too, and
+  the old one is put back when you switch it off.
 - **Guided setup.** A step-by-step guide for every destination and every kind of alert explains what
   to click on the other side, and what each step means for your account's safety.
 - **Backup and new versions.** Save everything but the sign-ins to one file and restore it, also on

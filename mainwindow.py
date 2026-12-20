@@ -8,12 +8,13 @@ import os
 from datetime import datetime
 
 from PySide6.QtCore import QStandardPaths, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QMainWindow, QMenu, QScrollArea, QStackedWidget, QSystemTrayIcon,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 import autostart
+import churchui
 import engine
 import facebook
 import net
@@ -32,6 +33,18 @@ CHECK_EVERY_MS = 60_000
 WIZARDS = {"youtube": YouTubeWizard, "wix": WixWizard, "wordpress": WordPressWizard, "webhook": WebhookWizard}
 DONE_WORDS = {"youtube": "Scheduled", "webhook": "Sent"}   # the others: "Updated"
 short_day = titles.short_day
+
+
+def church_tag(item):
+    """The day in the church year of a coming stream, for its chip on Upcoming: the day's name (else its
+    season's), and, when the stream follows the church year, which picture it gets. "" with no tradition."""
+    day = item["church"]
+    if not day:
+        return ""
+    tag = day["name"] or day["season_name"]
+    if engine.follows_church_year(item["schedule"], item["date"]):
+        tag += "  ·  " + item["picture_why"]
+    return tag
 
 
 class Page(QWidget):
@@ -174,6 +187,16 @@ class UpcomingPage(Page):
         edited = "  ·  Edited for this date" if item["overridden"] else ""
         mid.addWidget(ui.label(f"{item['schedule']['name']}  ·  {titles.format_time(item['when'], self.clock)}"
                                f"  ·  {state}{edited}", "sub", wrap=True))
+        tag = church_tag(item)
+        if tag:
+            why = item["picture_why"]
+            day_row = QHBoxLayout()
+            # a long tag is cut short at the right rather than widening the page; the tooltip has it all
+            day_chip = ui.elided_chip(tag, "warn" if "missing" in why or why.startswith("No ") else "",
+                                      tag if why in tag else f"{tag}\n{why}")
+            day_row.addWidget(day_chip)
+            day_row.addStretch(1)
+            mid.addLayout(day_row)
         chips = QHBoxLayout()
         chips.setSpacing(6)
         for dest, entry in item["targets"]:
@@ -701,6 +724,9 @@ class AlertsPage(Page):
                "Before a service whose schedule names an OBS: OBS is not open, or not set to the stream key the "
                "YouTube stream is bound to. Told again at the later check if it still is not, and told when it "
                "is fixed."),
+              ("pictures", "A season has no picture yet",
+               "A stream, or a season's channel banner, within the next 14 days has no picture for its season or "
+               "feast day yet, so the schedule's own is used. Told once."),
               ("created", "A stream was scheduled", "Each new stream with its link, for example to share it.")]
 
     def __init__(self, window):
@@ -855,6 +881,7 @@ class SettingsPage(Page):
                               ("Animations", "A page fades in, the next stream glows softly, and a light runs "
                                "along the top while the app is working. Switch off for a still window.", moves),
                               ("Times", "How times are shown, and written by {time}.", clock)])
+        self.col.addWidget(churchui.ChurchYearSection(self.store, self.window_.side_status))
         self.section("Running in the background", [
             ("Keep running when the window is closed",
              "The app stays in the tray (menu bar) so streams are still scheduled.", tray),
@@ -870,7 +897,7 @@ class SettingsPage(Page):
         self.section("Your data", [
             ("Settings and history", f"{paths.data_dir()}\nNo passwords or tokens are in this folder.", folder),
             ("Backup", "One file with your schedules, destinations, history and settings, to keep or to move to "
-             "another computer. Sign-ins and thumbnail pictures are not in it.", backup),
+             "another computer. Your season and feast day pictures are in it; sign-ins are not.", backup),
             ("Sign-ins", f"Kept in {self.vault.where()}. Remove a destination to delete its sign-in.", None)])
         self.section("About", [
             (f"{paths.APP_NAME} {paths.VERSION}", f"{paths.COPYRIGHT}. Published by {paths.PUBLISHER}. "
@@ -982,7 +1009,7 @@ class SettingsPage(Page):
                                                    "this computer with the backup's?\n\nWhat is here now is lost."):
             return
         try:
-            self.store.restore(path)
+            gaps = self.store.restore(path)
         except (OSError, ValueError) as exc:
             ui.tell(self, "Restore", f"Nothing was changed. {exc}")
             return
@@ -990,7 +1017,10 @@ class SettingsPage(Page):
             self.vault.has(d["id"], n) for n in vault_module.SECRETS.get(d["kind"], []))]
         ui.apply_theme(QApplication.instance(), self.store.settings["theme"])
         self.window_.refresh()
+        names = churchui.slot_names(self.store.settings["church_year"].get("tradition") or "")
         ui.tell(self, "Restore", "Restored." + (
+            "\n\nThese pictures were not in the backup, so their places are empty: "
+            + ", ".join(names.get(slot, slot) for slot in gaps) + "." if gaps else "") + (
             "\n\nThese destinations have no sign-in on this computer. Open Destinations and click Reconnect "
             "on each: " + ", ".join(lost) + "." if lost else "") + (
             "\n\nThe ways to be told (Alerts) also need their keys again: use Change on each."
@@ -1008,6 +1038,11 @@ class SettingsPage(Page):
         self.set("autostart", on)
 
 
+def should_welcome(store):
+    """True until the first-run welcome has been seen (finished or closed)."""
+    return "welcomed" not in store.settings
+
+
 class MainWindow(QMainWindow):
     PAGES = [("upcoming", "Upcoming", UpcomingPage), ("schedules", "Schedules", SchedulesPage),
              ("destinations", "Destinations", DestinationsPage), ("history", "History", HistoryPage),
@@ -1021,6 +1056,10 @@ class MainWindow(QMainWindow):
         self.quitting = False
         self.told_tray = False
         self.told_version = ""
+        self.welcome_wanted = background and should_welcome(store)
+        self.unattended_open = False
+        self.unattended_wizard = None
+        self.welcome_pending = False
         self.setWindowTitle(paths.APP_NAME)
         self.resize(1120, 740)
         self.setMinimumSize(900, 600)
@@ -1139,6 +1178,10 @@ class MainWindow(QMainWindow):
         for a newer version. Runs off the window's thread."""
         entries = fn(self.store, self.vault)
         try:
+            entries = entries + engine.banner_due(self.store, self.vault)
+        except Exception as exc:   # never in the way of the scheduling
+            notify.settings(self.store)["last_error"] = f"Unexpected error: {type(exc).__name__}: {exc}"
+        try:
             engine.open_obs(self.store, self.vault)   # before the checks, which then find it open
         except Exception:   # never in the way of the scheduling
             pass
@@ -1181,8 +1224,9 @@ class MainWindow(QMainWindow):
             self.told_version = new["version"]
             self.tray.showMessage("A new version is available", f"Stream Scheduler {new['version']}. Open the app "
                                                                 "for the link.", QSystemTrayIcon.Information)
-        made = [e for e in entries if e["status"] == "created"]
-        failed = [e for e in entries if e["status"] == "failed" and not e.get("waiting")]
+        streams = [e for e in entries if e["kind"] != "banner"]   # the banner has its own words (notify.py)
+        made = [e for e in streams if e["status"] == "created"]
+        failed = [e for e in streams if e["status"] == "failed" and not e.get("waiting")]
         if self.tray and (made or failed or error):
             if failed or error:
                 first = failed[0] if failed else None
@@ -1190,23 +1234,65 @@ class MainWindow(QMainWindow):
                                       f"{first['title']} ({first['destination_name']}): {first['note']}" if first
                                       else str(error), QSystemTrayIcon.Warning)
             else:
-                self.tray.showMessage("Stream scheduled", f"{made[0]['title']} is scheduled on " + " and ".join(
-                    sorted({KIND_NAMES.get(e['kind'], e['kind']) for e in made})) + ".", QSystemTrayIcon.Information)
+                text = f"{made[0]['title']} is scheduled on " + " and ".join(
+                    sorted({KIND_NAMES.get(e['kind'], e['kind']) for e in made})) + "."
+                video = next((e for e in made if e["kind"] == "youtube"), None)
+                refused = video is not None and video.get("picture_ok") is False
+                if refused:
+                    text += " YouTube did not take its picture."
+                picture = QPixmap() if video is None or refused else QPixmap(engine.picture_file(video.get("picture")))
+                if picture.isNull():   # none, unreadable or refused by YouTube: the usual icon
+                    self.tray.showMessage("Stream scheduled", text, QSystemTrayIcon.Information)
+                else:
+                    self.tray.showMessage("Stream scheduled", text,
+                                          QIcon(picture.scaledToWidth(256, Qt.SmoothTransformation)), 10000)
 
     # ---- window and tray ----
     def open_unattended(self):
         """Settings → Unattended PC, and its guide (also from the installer's last page)."""
-        self.open_window()
-        self.show_page([p[0] for p in self.PAGES].index("settings"))
-        if not winsetup.supported():
-            ui.tell(self, "Unattended PC", "Running unattended is set up on Windows only.")
+        if self.unattended_open:   # a second launch while the guide is open: show it, never a second one
+            if self.unattended_wizard is not None:
+                self.unattended_wizard.raise_()
+                self.unattended_wizard.activateWindow()
             return
-        wizard = UnattendedWizard(self, self.store, self.vault)
-        if wizard.exec():
-            notes = wizard.destination["notes"]
-            ui.tell(self, "Unattended PC", "Automatic sign-in is on. Restart the computer to try it: it should "
-                                           "sign in and lock by itself." + ("\n\n" + "\n".join(notes) if notes else ""))
+        self.unattended_open = True   # the welcome waits until this is closed
+        try:
+            self.open_window()
+            self.show_page([p[0] for p in self.PAGES].index("settings"))
+            if not winsetup.supported():
+                ui.tell(self, "Unattended PC", "Running unattended is set up on Windows only.")
+                return
+            wizard = self.unattended_wizard = UnattendedWizard(self, self.store, self.vault)
+            if wizard.exec():
+                notes = wizard.destination["notes"]
+                ui.tell(self, "Unattended PC", "Automatic sign-in is on. Restart the computer to try it: it should "
+                                               "sign in and lock by itself." + ("\n\n" + "\n".join(notes) if notes else ""))
+            self.refresh()
+        finally:
+            self.unattended_open = False
+            self.unattended_wizard = None
+            if self.welcome_pending:
+                self.welcome_pending = False
+                QTimer.singleShot(0, self.welcome)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.welcome_wanted:   # only once somebody can see the window; never over a hidden tray app
+            self.welcome_wanted = False
+            QTimer.singleShot(0, self.welcome)
+
+    def welcome(self):
+        if self.unattended_open:   # one dialog at a time: after the Unattended PC guide closes
+            self.welcome_pending = True
+            return
+        if not should_welcome(self.store):
+            return
+        dialog = churchui.WelcomeDialog(self, self.store, self.connect_youtube)
+        dialog.exec()
         self.refresh()
+
+    def connect_youtube(self):
+        self.pages[2].add(YouTubeWizard)
 
     def open_window(self):
         self.showNormal()

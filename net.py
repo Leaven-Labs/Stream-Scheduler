@@ -5,6 +5,7 @@ Errors never carry the address that was asked for, because a token can be part o
 import base64
 import json
 import ssl
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -71,10 +72,25 @@ def basic(user, password):
     return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
 
-def request(method, url, params=None, form=None, body=None, token=None, timeout=30, headers=None, raw=None):
+def _multipart(form, files):
+    """(body, content type) of a multipart/form-data request."""
+    boundary = uuid.uuid4().hex
+    out = []
+    for name, value in form.items():
+        out.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'.encode()
+                   + str(value).encode() + b"\r\n")
+    for field, filename, content, kind in files:
+        out.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+                   f"Content-Type: {kind}\r\n\r\n".encode() + content + b"\r\n")
+    out.append(f"--{boundary}--\r\n".encode())
+    return b"".join(out), f"multipart/form-data; boundary={boundary}"
+
+
+def request(method, url, params=None, form=None, body=None, token=None, timeout=30, headers=None, raw=None, files=None):
     """Ask and return the JSON answer. `token` goes in the Authorization header (as a Bearer token),
     `form` and `body` (JSON) in the request, never in the address. `headers` adds or replaces headers.
-    `raw` is (bytes, content type) for a file, such as a thumbnail."""
+    `raw` is (bytes, content type) for a file, such as a thumbnail. `files` is a list of
+    (field, file name, bytes, content type) sent, with the `form` fields, as multipart/form-data."""
     if params:
         url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
     headers = {"Accept": "application/json", "User-Agent": f"StreamScheduler/{paths.VERSION}", **(headers or {})}
@@ -84,6 +100,8 @@ def request(method, url, params=None, form=None, body=None, token=None, timeout=
     if body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
+    elif files:
+        data, headers["Content-Type"] = _multipart(form or {}, files)
     elif form is not None:
         data = urllib.parse.urlencode(form).encode()
         headers["Content-Type"] = "application/x-www-form-urlencoded"

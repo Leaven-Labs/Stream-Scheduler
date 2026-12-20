@@ -24,6 +24,7 @@ VARIABLES = ["date", "weekday", "month", "day", "year", "time"]
 # Filled from the schedule and the single stream, not from the date: the series' name, a note typed for
 # one date, and which stream of the series it is ("2" and "2nd"; these need the schedule's first date).
 MORE_VARIABLES = ["series", "note", "number", "nth"]
+CHURCH_VARIABLES = ["season", "feast"]   # only filled when the church year is set (engine.church_day)
 TITLE_LIMIT = 100          # YouTube's limit; Facebook allows more
 DESCRIPTION_LIMIT = 5000   # YouTube's limit
 
@@ -50,7 +51,7 @@ def ordinal(n):
 
 def render(template, when, date_format="long", clock="12", more=None):
     """Fill {date}, {weekday}, {month}, {day}, {year} and {time}, and from `more` {series}, {note},
-    {number} and {nth}. Anything else in braces stays as typed, and so do {number} and {nth} when the
+    {number} and {nth}, and {season} and {feast} when `more` has them. Anything else in braces stays as typed, and so do {number} and {nth} when the
     schedule has no first date to count from."""
     values = {"date": format_date(when, date_format), "weekday": WEEKDAYS[when.weekday()],
               "month": MONTHS[when.month - 1], "day": str(when.day), "year": str(when.year),
@@ -59,6 +60,9 @@ def render(template, when, date_format="long", clock="12", more=None):
     values.update(series=more.get("series") or "", note=more.get("note") or "")
     if more.get("number"):
         values.update(number=str(more["number"]), nth=ordinal(more["number"]))
+    for key in CHURCH_VARIABLES:
+        if key in more:
+            values[key] = more[key] or ""
     return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1).lower(), m.group(0)), template or "")
 
 

@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import unittest
+import unittest.mock
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -337,6 +338,241 @@ class NotifyTest(core.Base):
         self.net.routes = self.extra + core.OK_ROUTES   # it works; a later failure would be reported again
         done = engine.run_due(self.store, self.vault, datetime(2027, 11, 13, 9, 40))
         self.assertNotIn("told", done[0])
+
+    def church(self, **more):
+        self.store.schedules[0]["follow_church_year"] = True
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "thumbnails": {}, **more}
+
+    def told(self):
+        return [json.loads(c["data"])["content"] for c in self.sent("discord.com")]
+
+    def test_a_season_without_a_picture_is_reported_once(self):
+        self.church()
+        notify.report_pictures(self.store, self.vault, SAT)
+        told = self.told()
+        self.assertEqual(len(told), 1)   # the streams of November 14 and 21 are one occasion: Pentecost
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(self.told(), told)
+        self.assertIn("A season has no picture yet", told[0])
+        self.assertIn("Sunday Service - November 14, 2027 (Sun, Nov 14 at 8:00 AM) is in Pentecost, ", told[0])
+        self.assertIn("which has no picture. It will use YouTube's own picture. Add one in Settings", told[0])
+        self.assertEqual([k for k in notify.settings(self.store)["sent"] if k.startswith("picture:")],
+                         ["picture:pentecost:2027-05-16"])
+
+    def test_the_alert_says_youtubes_own_picture_when_the_schedule_has_none(self):
+        self.church()
+        self.store.schedules[0]["thumbnail"] = ""
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertIn("It will use YouTube's own picture. Add one in Settings", self.told()[0])
+
+    def test_the_alert_says_the_schedules_own_picture_when_it_has_one(self):
+        self.church()
+        self.store.schedules[0]["thumbnail"] = "own.png"
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertIn("It will use the schedule's own. Add one in Settings", self.told()[0])
+
+    def test_no_banner_alert_for_a_channel_that_no_longer_exists(self):
+        self.store.schedules[0]["enabled"] = False
+        self.church(banner_channels=["gone"], banners={}, banner_everyday="")
+        notify.report_pictures(self.store, self.vault, datetime(2027, 11, 20, 12, 0))
+        self.assertEqual(self.told(), [])
+
+    def test_two_schedules_on_the_same_day_give_one_alert(self):
+        self.church()
+        second = dict(self.store.schedules[0], id="s2", name="Second")
+        self.store.schedules.append(second)
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(len(self.told()), 1)
+
+    def test_no_picture_alert_when_not_following_the_church_year_or_switched_off(self):
+        self.church()
+        self.store.schedules[0]["follow_church_year"] = False
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.church()
+        notify.settings(self.store)["events"]["pictures"] = False
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(self.told(), [])
+
+    def test_only_streams_within_fourteen_days_are_reported(self):
+        self.church()
+        notify.report_pictures(self.store, self.vault, datetime(2027, 10, 1, 9, 0))
+        keys = notify.settings(self.store)["sent"]
+        self.assertTrue(keys)
+        self.assertTrue(all(k.split(":")[2] <= "2027-10-15" for k in keys), keys)
+
+    def test_a_feast_falling_back_to_its_season_picture_is_not_reported(self):
+        self.church()
+        day = engine.church_day(self.store, datetime(2027, 11, 14, 10, 0))
+        item = engine.upcoming(self.store, SAT, limit=1)[0]
+        self.assertTrue(item["picture_why"].startswith("No "))
+        item_season = day["picture_season"]
+        self.store.settings["church_year"]["thumbnails"][item_season] = "x.png"
+        with unittest.mock.patch("pictures.exists", return_value=True):
+            self.assertFalse(engine.upcoming(self.store, SAT, limit=1)[0]["picture_why"].startswith("No "))
+            notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(self.told(), [])
+
+    def test_a_coming_season_without_a_banner_is_reported_once(self):
+        self.store.schedules[0]["enabled"] = False
+        self.church(banner_channels=["yt"], banners={}, banner_everyday="")
+        now = datetime(2027, 11, 20, 12, 0)   # Advent starts November 28
+        notify.report_pictures(self.store, self.vault, now)
+        notify.report_pictures(self.store, self.vault, now)
+        told = self.told()
+        self.assertEqual(len(told), 1)
+        self.assertIn("The Advent banner is missing", told[0])
+        self.assertIn("Advent starts November 28, 2027. Without a banner picture for it, the channel keeps its "
+                      "current banner.", told[0])
+        self.assertTrue(any(k.startswith("banner:advent:2027-11-28") for k in notify.settings(self.store)["sent"]))
+
+    def test_no_banner_alert_with_an_everyday_banner_or_banner_switch_off(self):
+        self.store.schedules[0]["enabled"] = False
+        now = datetime(2027, 11, 20, 12, 0)
+        with unittest.mock.patch("pictures.exists", return_value=True):
+            self.church(banner_channels=["yt"], banners={}, banner_everyday="e.png")
+            notify.report_pictures(self.store, self.vault, now)
+        self.church(banner_channels=[], banners={}, banner_everyday="")
+        notify.report_pictures(self.store, self.vault, now)
+        self.assertEqual(self.told(), [])
+
+    def test_an_alert_that_could_not_be_sent_is_tried_again(self):
+        self.church()
+        self.net.routes = [("discord.com", 500, {}), ("hooks.slack.com", 500, {}),
+                           ("api.pushover.net", 500, {})] + core.OK_ROUTES
+        notify.settings(self.store)["channels"]["email"]["on"] = False
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(notify.settings(self.store)["sent"], [])
+
+    # ---- the picture in "Stream scheduled" ----
+
+    def scheduled(self, why="Advent picture", ok=True, picture="a.png", note="", old=False):
+        """Create the Sunday stream with a real picture file, then change what its entry recorded."""
+        from PySide6.QtGui import QImage
+        import pictures
+        os.makedirs(pictures.folder(), exist_ok=True)
+        image = QImage(640, 360, QImage.Format_RGB32)
+        image.fill(0x336699)
+        image.save(os.path.join(pictures.folder(), "a.png"))
+        notify.settings(self.store)["events"]["created"] = True
+        entries = engine.run_due(self.store, self.vault, SAT)
+        entry = next(e for e in entries if e["kind"] == "youtube")
+        entry["picture"] = picture
+        if old:
+            entry.pop("picture_why", None)
+            entry.pop("picture_ok", None)
+        else:
+            entry.update(picture_why=why, picture_ok=ok, note=note)
+        return entries
+
+    def alert(self, entries):
+        notify.report_entries(self.store, self.vault, entries)
+
+    def test_the_picture_line_for_each_outcome(self):
+        line = notify.picture_line
+        self.assertEqual(line({"picture_why": "Advent picture", "picture_ok": True}),
+                         "Picture: Advent picture \u2713 set on YouTube")
+        self.assertEqual(line({"picture_why": "Advent picture", "picture_ok": False,
+                               "note": "The thumbnail could not be set (Forbidden). Verify."}),
+                         "Picture: Advent picture \u2717 YouTube refused it: The thumbnail could not be set (Forbidden). Verify.")
+        self.assertEqual(line({"picture_why": "Advent picture", "picture_ok": False, "note": "x"}),
+                         "Picture: Advent picture \u2717 YouTube refused it: unknown reason")
+        self.assertEqual(line({"picture_why": "No Advent picture: YouTube's own picture", "picture_ok": None}),
+                         "Picture: YouTube's own picture")
+        self.assertEqual(line({"title": "old entry"}), "")
+        long = "The thumbnail could not be set (" + "x" * 300 + ")."
+        self.assertEqual(len(line({"picture_why": "w", "picture_ok": False, "note": "Other. " + long}).split(": ", 2)[2]), 200)
+
+    def test_the_refusal_reason_stops_before_the_next_note(self):
+        note = ("The thumbnail could not be set (Forbidden). YouTube allows custom thumbnails once the channel is "
+                "verified by phone: youtube.com/verify")
+        text = notify.picture_line({"picture_why": "Advent picture", "picture_ok": False, "picture_note": note,
+                                    "note": note + " Not added to the playlist (Not Found). Check the link."})
+        self.assertEqual(text, "Picture: Advent picture \u2717 YouTube refused it: " + note)
+
+    def test_discord_gets_the_picture_as_a_multipart_embed(self):
+        self.alert(self.scheduled())
+        call = self.sent("discord.com")[0]
+        self.assertTrue(call["headers"]["Content-Type"].startswith("multipart/form-data; boundary="))
+        data = call["data"]
+        self.assertIn(b"attachment://thumbnail.jpg", data)
+        self.assertIn(b'name="files[0]"; filename="thumbnail.jpg"', data)
+        self.assertIn(b"Content-Type: image/jpeg", data)
+        self.assertIn(b"\xff\xd8", data)
+        self.assertIn("Picture: Advent picture \u2713 set on YouTube", json.loads(
+            data.split(b"\r\n\r\n", 2)[1].split(b"\r\n--")[0])["content"])
+
+    def test_pushover_gets_the_picture_as_an_attachment(self):
+        self.alert(self.scheduled())
+        call = self.sent("api.pushover.net")[0]
+        self.assertTrue(call["headers"]["Content-Type"].startswith("multipart/form-data"))
+        self.assertIn(b'name="attachment"; filename="thumbnail.jpg"', call["data"])
+        self.assertIn(b'name="token"', call["data"])
+        self.assertIn(b"SECRET-PT", call["data"])
+
+    def test_slack_has_the_line_and_no_image(self):
+        self.alert(self.scheduled())
+        call = self.sent("hooks.slack.com")[0]
+        self.assertEqual(call["headers"]["Content-Type"], "application/json")
+        self.assertIn("Picture: Advent picture \u2713 set on YouTube", json.loads(call["data"])["text"])
+
+    def test_email_keeps_a_text_part_and_shows_the_picture_inline(self):
+        self.alert(self.scheduled())
+        message = self.mails[0][1]
+        plain = message.get_body(("plain",)).get_content()
+        self.assertIn("Picture: Advent picture \u2713 set on YouTube", plain)
+        html = message.get_body(("html",)).get_content()
+        self.assertIn("<br>", html)
+        images = [p for p in message.walk() if p.get_content_type() == "image/jpeg"]
+        self.assertEqual(len(images), 1)
+        self.assertIn(f"cid:{images[0]['Content-ID'][1:-1]}", html)
+        self.assertTrue(images[0].get_content().startswith(b"\xff\xd8"))
+
+    def test_a_refused_upload_is_sent_again_without_the_image(self):
+        self.net.routes = [("discord.com", 413, {"message": "too large"}), ("api.pushover.net", 413, {})] + self.net.routes
+        self.alert(self.scheduled())
+        calls_ = self.sent("discord.com")
+        self.assertEqual(len(calls_), 2)
+        self.assertTrue(calls_[0]["headers"]["Content-Type"].startswith("multipart/"))
+        self.assertEqual(calls_[1]["headers"]["Content-Type"], "application/json")
+        pushes = self.sent("api.pushover.net")
+        self.assertEqual(len(pushes), 2)
+        self.assertTrue(pushes[0]["headers"]["Content-Type"].startswith("multipart/"))
+        self.assertEqual(pushes[1]["headers"]["Content-Type"], "application/x-www-form-urlencoded")
+
+    def test_the_plain_resend_counts_as_sent(self):
+        answers = iter([(413, b'{"message": "too large"}'), (204, b"")])
+        real = self.net
+
+        def fake(method, url, headers, data, timeout):
+            if "discord.com" in url:
+                real.calls.append({"method": method, "url": url, "headers": headers, "data": data})
+                return next(answers)
+            return real(method, url, headers, data, timeout)
+        net.send = fake
+        self.alert(self.scheduled())
+        self.assertEqual(notify.settings(self.store)["last_error"].count("Discord"), 0)
+        self.assertEqual(len(self.sent("discord.com")), 2)
+
+    def test_a_deleted_picture_file_still_sends_the_alert_without_an_image(self):
+        import pictures
+        entries = self.scheduled()
+        os.remove(os.path.join(pictures.folder(), "a.png"))
+        self.alert(entries)
+        call = self.sent("discord.com")[0]
+        self.assertEqual(call["headers"]["Content-Type"], "application/json")
+        self.assertIn("Picture: Advent picture", json.loads(call["data"])["content"])
+        self.assertEqual([p for p in self.mails[0][1].walk() if p.get_content_type() == "image/jpeg"], [])
+
+    def test_an_old_entry_has_no_picture_line(self):
+        self.alert(self.scheduled(old=True))
+        self.assertNotIn(b"Picture:", self.sent("discord.com")[0]["data"])
+        self.assertNotIn("Picture:", self.mails[0][1].get_body(("plain",)).get_content())
+
+    def test_no_picture_sent_says_so_without_an_image(self):
+        self.alert(self.scheduled(why="No Advent picture: YouTube's own picture", ok=None, picture=""))
+        call = self.sent("discord.com")[0]
+        self.assertEqual(call["headers"]["Content-Type"], "application/json")
+        self.assertIn("Picture: YouTube's own picture", json.loads(call["data"])["content"])
 
     def test_no_secret_of_a_channel_is_in_the_settings_file(self):
         notify.send(self.store, self.vault, "T", "text")

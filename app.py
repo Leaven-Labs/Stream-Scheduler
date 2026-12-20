@@ -99,6 +99,10 @@ def run_once():
     import notify
     store, vault = Store(), Vault()
     entries = engine.run_due(store, vault)
+    try:
+        entries = entries + engine.banner_due(store, vault)
+    except Exception as exc:   # never in the way of the scheduling
+        print(f"banner   Unexpected error: {type(exc).__name__}: {exc}")
     for opened in engine.open_obs(store, vault):
         print(f"obs      {opened['text']}")
     import winsetup
@@ -120,6 +124,7 @@ def uitest():
         import demo
         import ui
         from dialogs import AboutDialog, OverrideDialog, PreviewDialog, ScheduleDialog, YouTubeOptionsDialog
+        from churchui import WelcomeDialog
         from mainwindow import MainWindow
         from store import Store
         from vault import MemoryVault
@@ -142,12 +147,22 @@ def uitest():
                     OverrideDialog(window, store, engine.upcoming(store)[0]),
                     YouTubeOptionsDialog(window, store.destinations[0]),
                     PreviewDialog(window, store, store.schedules[0]), AboutDialog(window)]
+            welcomes = [WelcomeDialog(window, store, lambda: None)]
+            kept = list(store.destinations)
+            store.destinations.clear()   # the page that offers to connect a channel
+            welcomes.append(WelcomeDialog(window, store, lambda: None))
+            store.destinations.extend(kept)
             for wizard in [YouTubeWizard(window, store, vault), FacebookWizard(window, store, vault),
                            WixWizard(window, store, vault), WordPressWizard(window, store, vault),
                            WebhookWizard(window, store, vault), ObsWizard(window, store, vault),
                            ObsWizard(window, store, vault, existing=store.encoders[-1]),
                            UnattendedWizard(window, store, vault)] + [w(window, store, vault)
                                                                    for w in NOTIFY_WIZARDS.values()]:
+                for i in range(len(wizard.checks)):
+                    wizard.go(i)
+                    wizard.grab()
+                made.append(wizard)
+            for wizard in welcomes:
                 for i in range(len(wizard.checks)):
                     wizard.go(i)
                     wizard.grab()

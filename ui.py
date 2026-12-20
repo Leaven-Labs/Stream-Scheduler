@@ -81,6 +81,7 @@ QLabel#caps {{ font-size: 11px; font-weight: 700; color: {c['sub']}; }}
 QLabel#small {{ font-size: 12px; color: {c['sub']}; }}
 QLabel#sub, QLabel#hint {{ color: {c['sub']}; }}
 QLabel#strong {{ font-weight: 600; }}
+QLabel#warn {{ color: {c['warn']}; }}
 QLabel#error {{ color: {c['no']}; }}
 QLabel#good {{ color: {c['ok']}; font-weight: 600; }}
 QLabel#stepnum {{ background: {c['line']}; color: {c['sub']}; border-radius: 11px; font-weight: 700;
@@ -247,6 +248,41 @@ def button(text, kind="", clicked=None, tip=""):
     if tip:
         b.setToolTip(tip)
     b.setCursor(Qt.PointingHandCursor)
+    return b
+
+
+class _ElidedButton(QPushButton):
+    """A button whose long text is cut with "…" at the right to the width it has; it still asks for the
+    room of the whole text, so it takes all it can get."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.full = text
+        self.setMinimumWidth(1)
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        fm = self.fontMetrics()
+        return QSize(hint.width() - fm.horizontalAdvance(self.text()) + fm.horizontalAdvance(self.full), hint.height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        fm = self.fontMetrics()
+        room = self.width() - (super().sizeHint().width() - fm.horizontalAdvance(self.text()))
+        text = self.full if fm.horizontalAdvance(self.full) <= room + 2 else \
+            fm.elidedText(self.full, Qt.ElideRight, max(room, 1))   # +2: the padding is measured to a pixel
+        if text != self.text():
+            self.setText(text)
+
+
+def elided_chip(text, kind="", tip=""):
+    """A chip for a text of any length: cut short at the right, the whole text in its tooltip."""
+    b = _ElidedButton(text)
+    b.setObjectName("chip")
+    b.setProperty("kind", kind)
+    b.setToolTip(tip or text)
+    b.setCursor(Qt.ArrowCursor)
+    b.setFocusPolicy(Qt.NoFocus)
     return b
 
 

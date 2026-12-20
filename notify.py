@@ -6,18 +6,24 @@ What can be sent (each can be switched off):
   summary  once a week: the streams of the coming seven days and whether each one is in place
   created  a stream was created, with its link
   obs      before a service, OBS is not open or not set to the stream's key (and "ready now" once fixed)
+  pictures a church season coming within 14 days has no picture (or no banner) yet
 
 The channels' secrets (webhook addresses, the mail password, Pushover's keys) are in the keychain
 under the id "notify"; what is not secret is in config.json under "notify". A message that cannot be
 sent never stops the scheduling: the reason is kept and shown on the Alerts page.
 """
+import html
+import json
 import smtplib
 from datetime import datetime, timedelta
 from email.message import EmailMessage
+from email.utils import make_msgid
 
+import churchyear
 import engine
 import net
 import paths
+import pictures
 import titles
 import vault as vault_module
 from vault import NOTIFY
@@ -25,7 +31,7 @@ from vault import NOTIFY
 CHANNELS = {"email": "Email", "discord": "Discord", "slack": "Slack", "pushover": "Pushover"}
 SECRETS = {"email": ["email_password"], "discord": ["discord_url"], "slack": ["slack_url"],
            "pushover": ["pushover_token", "pushover_user"]}
-EVENTS = {"failed": True, "signin": True, "summary": False, "created": False, "obs": True}
+EVENTS = {"failed": True, "signin": True, "summary": False, "created": False, "obs": True, "pictures": True}
 HEALTH_EVERY = timedelta(hours=24)
 
 
@@ -50,11 +56,34 @@ def active(store):
 
 # ---- the channels ------------------------------------------------------------------------------
 
-def _webhook(url, body, name):
+THUMBNAIL = "thumbnail.jpg"
+
+
+def _with_image(image, attempt):
+    """attempt(image) and, when the service refuses the upload (status 400 or more), attempt(None): the plain
+    message matters more than its picture."""
+    if image:
+        try:
+            return attempt(image)
+        except net.ApiError as exc:
+            if exc.status < 400:
+                raise
+    return attempt(None)
+
+
+def _webhook(url, body, name, image=None):
     if not url.strip().lower().startswith("https://"):
         raise net.ApiError(f"The {name} address must start with https://")
+
+    def post(picture):
+        if picture and name == "Discord":
+            embed = {**body, "embeds": [{"image": {"url": f"attachment://{THUMBNAIL}"}}]}
+            net.request("POST", url.strip(), form={"payload_json": json.dumps(embed)},
+                        files=[("files[0]", THUMBNAIL, picture, "image/jpeg")])
+        else:
+            net.request("POST", url.strip(), body=body)
     try:
-        net.request("POST", url.strip(), body=body)
+        _with_image(image, post)
     except net.ApiError as exc:
         if exc.status in (401, 403, 404):
             raise net.ApiError(f"{name} no longer accepts this webhook address (deleted?). Set it up again. "
@@ -83,11 +112,12 @@ def deliver_mail(config, password, message):
         raise net.ApiError(f"The email could not be sent ({exc}).") from None
 
 
-def send_one(channel, config, vault, title, text, url="", urgent=False):
-    """Send one message on one channel. Raises ApiError or VaultError."""
+def send_one(channel, config, vault, title, text, url="", urgent=False, image=None):
+    """Send one message on one channel, with a small JPEG where the channel can show one (Discord, Pushover,
+    email; Slack's webhook cannot). Raises ApiError or VaultError."""
     body = text + (f"\n{url}" if url else "")
     if channel == "discord":
-        _webhook(vault.get(NOTIFY, "discord_url"), {"content": f"**{title}**\n{body}"[:1900]}, "Discord")
+        _webhook(vault.get(NOTIFY, "discord_url"), {"content": f"**{title}**\n{body}"[:1900]}, "Discord", image)
     elif channel == "slack":
         _webhook(vault.get(NOTIFY, "slack_url"), {"text": f"*{title}*\n{body}"}, "Slack")
     elif channel == "pushover":
@@ -96,7 +126,9 @@ def send_one(channel, config, vault, title, text, url="", urgent=False):
         if url:
             form.update(url=url, url_title="Open")
         try:
-            net.request("POST", "https://api.pushover.net/1/messages.json", form=form)
+            _with_image(image, lambda picture: net.request(
+                "POST", "https://api.pushover.net/1/messages.json", form=form,
+                files=[("attachment", THUMBNAIL, picture, "image/jpeg")] if picture else None))
         except net.ApiError as exc:
             if exc.status and exc.status < 500:
                 raise net.ApiError(f"Pushover refused the message: {exc} Check the API token and the user key.",
@@ -107,18 +139,24 @@ def send_one(channel, config, vault, title, text, url="", urgent=False):
         message["Subject"] = title
         message["From"] = config.get("sender") or config.get("user", "")
         message["To"] = config["to"]
-        message.set_content(body + f"\n\n--\nSent by {paths.APP_NAME} on your computer.")
+        plain = body + f"\n\n--\nSent by {paths.APP_NAME} on your computer."
+        message.set_content(plain)
+        if image:
+            cid = make_msgid()
+            message.add_alternative(f'<p>{html.escape(plain).replace(chr(10), "<br>")}</p>'
+                                    f'<p><img src="cid:{cid[1:-1]}" alt="Thumbnail"></p>', subtype="html")
+            message.get_payload()[1].add_related(image, "image", "jpeg", cid=cid)
         deliver_mail(config, vault.get(NOTIFY, "email_password") if config.get("user") else "", message)
     else:
         raise net.ApiError(f"Unknown channel: {channel}")
 
 
-def send(store, vault, title, text, url="", urgent=False):
+def send(store, vault, title, text, url="", urgent=False, image=None):
     """Send a message on every channel that is on. Returns how many took it; failures are remembered."""
     cfg, done, errors = settings(store), 0, []
     for channel in active(store):
         try:
-            send_one(channel, cfg["channels"][channel], vault, title, text, url, urgent)
+            send_one(channel, cfg["channels"][channel], vault, title, text, url, urgent, image)
             done += 1
         except (net.ApiError, vault_module.VaultError) as exc:
             errors.append(f"{CHANNELS[channel]}: {exc}")
@@ -155,20 +193,54 @@ def _line(store, e):
     return f"{e['title']} ({titles.short_day(when, store.settings.get('clock', '12'))}, {e['destination_name']})"
 
 
+def picture_line(entry):
+    """What the "Stream scheduled" alert says about the stream's picture; "" for an entry made before the
+    app recorded it."""
+    if "picture_why" not in entry or "picture_ok" not in entry:
+        return ""
+    ok = entry["picture_ok"]
+    if ok is None:
+        return "Picture: YouTube's own picture"
+    if ok:
+        return f"Picture: {entry['picture_why']} \u2713 set on YouTube"
+    reason = entry.get("picture_note", "")
+    if not reason:   # an entry made before the thumbnail's own note was recorded
+        note = entry.get("note", "")
+        at = note.find("The thumbnail could not be")
+        reason = note[at:].strip() if at >= 0 else ""
+    return f"Picture: {entry['picture_why']} \u2717 YouTube refused it: {reason[:200] or 'unknown reason'}"
+
+
+def _thumbnail(entry):
+    """A small JPEG of the picture the entry recorded; None when there is none or its file is gone."""
+    path = engine.picture_file(entry.get("picture", ""))
+    return pictures.preview_jpeg(path) if path else None
+
+
 def report_entries(store, vault, entries):
     """Tell about streams that failed (once each) and, when asked, about streams that were created."""
     cfg = settings(store)
-    failed = [e for e in entries if e["status"] == "failed" and not e.get("waiting") and not e.get("told")]
+    failed = [e for e in entries if e["status"] == "failed" and not e.get("waiting") and not e.get("told")
+              and e["kind"] != "banner"]
+    banners = [e for e in entries if e["status"] == "failed" and not e.get("told") and e["kind"] == "banner"]
+    if banners and cfg["events"]["failed"] and active(store):
+        text = "\n".join(f"{_line(store, e)}: {e['note']}" for e in banners)
+        if send(store, vault, "The channel banner could not be changed", text + "\nThe app tries again later.",
+                urgent=True):
+            for e in banners:
+                e["told"] = True
     if failed and cfg["events"]["failed"] and active(store):
         text = "\n".join(f"{_line(store, e)}: {e['note']}" for e in failed)
         if send(store, vault, "A stream could not be scheduled", text + "\nThe app tries again every 15 minutes.",
                 urgent=True):
             for e in failed:
                 e["told"] = True
-    made = [e for e in entries if e["status"] == "created" and e["kind"] == "youtube"]
+    made = [e for e in entries if e["status"] == "created" and e["kind"] == "youtube"]   # not the banner
     if made and cfg["events"]["created"] and active(store):
         for e in made:
-            send(store, vault, "Stream scheduled", _line(store, e), e.get("url", ""))
+            line = picture_line(e)
+            send(store, vault, "Stream scheduled", _line(store, e) + (f"\n{line}" if line else ""), e.get("url", ""),
+                 image=_thumbnail(e))
 
 
 def report_missed(store, vault, now):
@@ -189,6 +261,59 @@ def report_missed(store, vault, now):
                 f"{item['title']} starts {titles.short_day(item['when'], store.settings.get('clock', '12'))} and "
                 "is not on YouTube. It is too late for the app to create it: create it in YouTube Studio.",
                 urgent=True):
+            _once(cfg, key)
+
+
+PICTURES_AHEAD = timedelta(days=14)
+
+
+def _season_start(store, day):
+    """The first day of the occurrence of the day's picture season that holds (or, for Christmas Eve,
+    follows) the church date: what identifies the occasion a picture is missing for."""
+    church = store.settings.get("church_year") or {}
+    date = day["date"]
+    found = churchyear.seasons(church["tradition"], date, date + timedelta(days=7),
+                               church.get("orthodox_calendar", "new"))
+    return next((first for sid, _, first, last in found if sid == day["picture_season"] and last >= date), date)
+
+
+def report_pictures(store, vault, now):
+    """Tell, once per season coming up (not per stream), about a stream within 14 days whose season has no picture, and about a
+    season starting within 14 days that has no banner (nor an everyday one) while the banner is on."""
+    cfg = settings(store)
+    if not (cfg["events"]["pictures"] and active(store)):
+        return
+    clock = store.settings.get("clock", "12")
+    for item in engine.upcoming(store, now, limit=1000):
+        if item["when"] - now > PICTURES_AHEAD:
+            break
+        if (item["skipped"] or not item["church"] or not item["picture_why"].startswith("No ")
+                or not engine.follows_church_year(item["schedule"], item["date"])):
+            continue
+        key = f"picture:{item['church']['picture_season']}:{_season_start(store, item['church'])}"
+        if key not in cfg["sent"] and send(
+                store, vault, "A season has no picture yet",
+                f"{item['title']} ({titles.short_day(item['when'], clock)}) is in {item['church']['season_name']}, "
+                "which has no picture. It will use "
+                + ("the schedule's own" if item["schedule"].get("thumbnail") else "YouTube's own picture")
+                + ". Add one in Settings \u2192 Church year."):
+            _once(cfg, key)
+    church = store.settings.get("church_year") or {}
+    if not (church.get("tradition") and any(store.destination(i) for i in church.get("banner_channels") or [])):
+        return
+    today = now.date()
+    for season_id, name, first, _ in churchyear.seasons(church["tradition"], today, today + PICTURES_AHEAD,
+                                                        church.get("orthodox_calendar", "new")):
+        if not now < datetime.combine(first, datetime.min.time()) <= now + PICTURES_AHEAD:
+            continue
+        if any(pictures.exists(n) for n in ((church.get("banners") or {}).get(season_id),
+                                            church.get("banner_everyday"))):
+            continue
+        key = f"banner:{season_id}:{first.isoformat()}"
+        if key not in cfg["sent"] and send(
+                store, vault, f"The {name} banner is missing",
+                f"{name} starts {titles.format_date(first, 'long')}. Without a banner picture for it, the "
+                "channel keeps its current banner."):
             _once(cfg, key)
 
 
@@ -300,6 +425,7 @@ def after(store, vault, entries, now=None):
     """What follows every round of work in the background: report, and look after the sign-ins."""
     now = now or datetime.now()
     for step in (lambda: report_entries(store, vault, entries), lambda: report_missed(store, vault, now),
+                 lambda: report_pictures(store, vault, now),
                  lambda: report_obs(store, vault, now), lambda: check_health(store, vault, now),
                  lambda: report_summary(store, vault, now)):
         try:

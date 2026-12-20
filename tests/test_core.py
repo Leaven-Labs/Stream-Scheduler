@@ -1,17 +1,21 @@
 """Tests of everything but the windows. Run: python -m unittest discover tests"""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
 import unittest
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+from PySide6.QtGui import QImage
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import engine
+import pictures
 import facebook
 import net
 import recurrence
@@ -42,6 +46,7 @@ OK_ROUTES = [
     ("PUT liveBroadcasts", 200, {"id": "yt123"}),
     ("oauth2.googleapis.com/token", 200, {"access_token": "ya29.access"}),
     ("liveBroadcasts/bind", 200, {"id": "yt123"}),
+    ("thumbnails/set", 200, {}),
     ("liveBroadcasts", 200, {"id": "yt123"}),
     ("/live_videos", 200, {"id": "fb456"}),
     ("fb456", 200, {"permalink_url": "/page/videos/fb456"}),
@@ -126,6 +131,35 @@ class RecurrenceTest(unittest.TestCase):
 
 
 class EngineTest(Base):
+    def test_church_year_words_in_the_title(self):
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "orthodox_calendar": "new"}
+        self.store.schedules[0]["title"] = "{feast} {date}"
+        title, _, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 13, 8))
+        self.assertEqual(title, "Third Sunday in Advent December 13, 2026")
+        title, _, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 16, 8))
+        self.assertEqual(title, "December 16, 2026")
+        self.store.settings["church_year"]["tradition"] = ""
+        title, _, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 13, 8))
+        self.assertEqual(title, "{feast} December 13, 2026")
+
+    def test_description_keeps_newlines_when_feast_is_empty(self):
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "orthodox_calendar": "new"}
+        self.store.schedules[0]["description"] = "{season} {feast} today.\n\nJoin us at church."
+        _, desc, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 16, 8))
+        self.assertEqual(desc, "Advent today.\n\nJoin us at church.")
+
+    def test_description_without_church_words_is_untouched(self):
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "orthodox_calendar": "new"}
+        self.store.schedules[0]["description"] = "Join  us\non {weekday}."
+        _, desc, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 16, 8))
+        self.assertEqual(desc, "Join  us\non Wednesday.")
+
+    def test_church_year_settings_are_not_shared_between_stores(self):
+        self.assertIsNot(Store._whole({}, "x")["settings"]["church_year"],
+                         Store._whole({}, "x")["settings"]["church_year"])
+        self.assertEqual(Store._whole({"settings": {"church_year": {"tradition": "x"}}}, "x")
+                         ["settings"]["church_year"]["orthodox_calendar"], "new")
+
     def test_nothing_before_saturday_morning(self):
         self.assertEqual(engine.run_due(self.store, self.vault, datetime(2027, 11, 13, 8, 59)), [])
         self.assertEqual(self.net.calls, [])
@@ -343,6 +377,407 @@ class ChangeTest(Base):
                            ("liveBroadcasts", 200, {"id": "yt999"})] + OK_ROUTES
         done = engine.check(self.store, self.vault, datetime(2027, 11, 9, 12, 5))
         self.assertEqual([(e["status"], e["remote_id"]) for e in done], [("created", "yt999")])
+
+
+class ChurchPictureTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.old_dir = os.environ.get("STREAM_SCHEDULER_DATA_DIR")
+        os.environ["STREAM_SCHEDULER_DATA_DIR"] = os.path.join(self.dir.name, "data")
+        self.addCleanup(self.restore_dir)
+        self.advent, self.eve, self.green = (pictures.add(self.png(c)) for c in (0x112233, 0x445566, 0x778899))
+        self.own, self.other = self.png(0xAA0000), self.png(0x00BB00)
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "thumbnails": {}}
+        self.store.schedules[0]["follow_church_year"] = True
+        self.store.destinations[:] = self.store.destinations[:1]
+        self.store.schedules[0]["destinations"] = ["yt"]
+
+    def restore_dir(self):
+        if self.old_dir is None:
+            os.environ.pop("STREAM_SCHEDULER_DATA_DIR", None)
+        else:
+            os.environ["STREAM_SCHEDULER_DATA_DIR"] = self.old_dir
+
+    def png(self, colour):
+        path = os.path.join(self.dir.name, f"src{colour:x}.png")
+        image = QImage(16, 9, QImage.Format_RGB32)
+        image.fill(colour)
+        self.assertTrue(image.save(path))
+        return path
+
+    def test_order_of_choice(self):
+        s = self.store.schedules[0]; cy = self.store.settings["church_year"]
+        cy["thumbnails"].update(advent=self.advent, christmas_eve=self.eve)
+        s["thumbnail"] = self.own
+        when = datetime(2026, 12, 13, 8)
+        self.assertEqual(engine.picture_for(self.store, s, when)["why"], "Advent picture")
+        s["overrides"]["2026-12-13"] = {"thumbnail": self.other}
+        self.assertEqual(engine.picture_for(self.store, s, when)["path"], self.other)
+        self.assertEqual(engine.picture_for(self.store, s, when)["why"], "Chosen for this stream")
+        s["overrides"]["2026-12-13"] = {"church_year": False}
+        self.assertEqual(engine.picture_for(self.store, s, when)["path"], self.own)
+        self.assertEqual(engine.picture_for(self.store, s, when)["why"], "The schedule's own")
+        eve = datetime(2026, 12, 24, 18)
+        self.assertEqual(engine.picture_for(self.store, s, eve)["why"], "Christmas Eve picture")
+        del cy["thumbnails"]["christmas_eve"]
+        self.assertEqual(engine.picture_for(self.store, s, eve)["why"], "No Christmas picture: the schedule's own")
+        s["thumbnail"] = ""
+        self.assertEqual(engine.picture_for(self.store, s, eve)["why"], "No Christmas picture: YouTube's own picture")
+
+    def test_existing_schedules_do_not_change(self):
+        s = self.store.schedules[0]; s.pop("follow_church_year")
+        self.store.settings["church_year"]["thumbnails"]["advent"] = self.advent
+        self.assertEqual(engine.picture_for(self.store, s, datetime(2026, 12, 13, 8))["why"], "YouTube's own picture")
+
+    def test_missing_file_falls_back(self):
+        self.store.settings["church_year"]["thumbnails"]["advent"] = "0" * 64 + ".png"
+        got = engine.picture_for(self.store, self.store.schedules[0], datetime(2026, 12, 13, 8))
+        self.assertEqual(got["path"], "")
+        self.assertTrue(got["why"].endswith("(the Advent picture is missing)"))
+
+    def test_missing_feast_picture_covered_by_season_keeps_the_note(self):
+        self.store.settings["church_year"]["thumbnails"].update(christmas=self.advent, christmas_eve="0" * 64 + ".png")
+        got = engine.picture_for(self.store, self.store.schedules[0], datetime(2026, 12, 24, 18))
+        self.assertEqual(got["path"], pictures.path(self.advent))
+        self.assertEqual(got["why"], "Christmas picture (the Christmas Eve picture is missing)")
+        self.assertFalse(got["why"].startswith("No "))
+
+    def test_upcoming_church_day_ignores_the_follow_switch(self):
+        s = self.store.schedules[0]; s["follow_church_year"] = False
+        item = engine.find(self.store, "s1", "2026-12-13", now=datetime(2026, 12, 10, 9))
+        self.assertEqual(item["church"]["name"], "Third Sunday in Advent")
+        self.store.settings["church_year"]["tradition"] = ""
+        self.assertIsNone(engine.find(self.store, "s1", "2026-12-13", now=datetime(2026, 12, 10, 9))["church"])
+
+    def test_time_change_crosses_the_evening_line(self):
+        s = self.store.schedules[0]; s["weekdays"] = [5]          # Saturdays
+        s["overrides"]["2026-11-28"] = {"time": "17:00"}
+        self.store.settings["church_year"]["thumbnails"].update(advent=self.advent, pentecost=self.green)
+        item = engine.find(self.store, "s1", "2026-11-28", now=datetime(2026, 11, 20, 9))
+        self.assertEqual(item["church"]["season"], "advent")
+        self.assertEqual(item["thumbnail"], pictures.path(self.advent))
+        self.assertEqual(engine.preview(self.store, s, 1, datetime(2026, 11, 27, 9))[0]["picture"],
+                         pictures.path(self.advent))
+
+    def test_preview_title_uses_the_moved_time(self):
+        s = self.store.schedules[0]; s["weekdays"] = [5]
+        s["title"] = "Service {season}"
+        s["overrides"]["2026-11-28"] = {"time": "17:00"}   # Saturday evening: Advent 1 after the move
+        stream = engine.preview(self.store, s, 1, datetime(2026, 11, 27, 9))[0]
+        self.assertEqual(stream["title"], "Service Advent")
+        self.assertEqual(engine.find(self.store, "s1", "2026-11-28", now=datetime(2026, 11, 20, 9))["title"],
+                         stream["title"])
+
+    def test_created_entry_records_why_and_whether_youtube_took_the_picture(self):
+        self.store.settings["church_year"]["thumbnails"]["advent"] = self.advent
+        engine.run_due(self.store, self.vault, datetime(2026, 12, 12, 10))
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertEqual((entry["picture_why"], entry["picture_ok"]), ("Advent picture", True))
+
+    def test_a_refused_picture_is_recorded_and_the_stream_is_still_created(self):
+        self.store.settings["church_year"]["thumbnails"]["advent"] = self.advent
+        self.net.routes = [("thumbnails/set", 403, {"error": {"message": "no"}})] + OK_ROUTES
+        engine.run_due(self.store, self.vault, datetime(2026, 12, 12, 10))
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertEqual(entry["status"], "created")
+        self.assertIs(entry["picture_ok"], False)
+        self.assertEqual(entry["picture_why"], "Advent picture")
+        self.assertTrue(entry["picture_note"].startswith("The thumbnail could not be set"))
+        self.assertNotIn("playlist", entry["picture_note"])
+
+    def test_no_picture_is_recorded_as_none(self):
+        engine.run_due(self.store, self.vault, datetime(2026, 12, 12, 10))
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertIsNone(entry["picture_ok"])
+        self.assertEqual(entry["picture_why"], "No Advent picture: YouTube's own picture")
+
+    def test_a_resend_updates_the_recorded_outcome(self):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        now = datetime(2026, 12, 12, 10)
+        self.net.routes = [("thumbnails/set", 403, {"error": {"message": "no"}})] + OK_ROUTES
+        engine.run_due(self.store, self.vault, now)
+        self.net.routes = OK_ROUTES
+        cy["advent"] = self.green
+        engine.run_due(self.store, self.vault, now + timedelta(minutes=5))
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertIs(entry["picture_ok"], True)
+        self.assertEqual(entry["picture"], self.green)
+
+    def test_picture_file_round_trips_a_name_and_a_path(self):
+        self.assertEqual(engine.picture_file(engine.picture_id(pictures.path(self.advent))), pictures.path(self.advent))
+        self.assertEqual(engine.picture_file(self.own), self.own)
+        self.assertEqual(engine.picture_file(""), "")
+
+    def test_changed_picture_is_sent_again_old_entries_left_alone(self):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        now = datetime(2026, 12, 12, 10)   # the day before Advent 3 (Dec 13)
+        engine.run_due(self.store, self.vault, now)
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertEqual(entry["status"], "created")
+        self.assertEqual(entry["picture"], self.advent)
+        sets = lambda: [c for c in self.net.calls if "thumbnails/set" in c["url"]]
+        before = len(sets())
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before)       # nothing changed: nothing sent
+        cy["advent"] = self.green
+        done = engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before + 1)
+        self.assertEqual(done, [])                  # no "Stream scheduled" alert for it
+        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], self.green)
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before + 1)
+        cy["advent"] = self.advent                  # an entry made before this feature
+        del self.store.entry("s1", "2026-12-13", "yt")["picture"]
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before + 1)
+
+    def test_failed_resend_keeps_the_old_picture_to_retry(self):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        now = datetime(2026, 12, 12, 10)
+        engine.run_due(self.store, self.vault, now)
+        cy["advent"] = self.green
+        self.net.routes = [("thumbnails/set", 500, {"error": {"message": "nope"}})] + OK_ROUTES
+        sets = lambda: [c for c in self.net.calls if "thumbnails/set" in c["url"]]
+        before = len(sets())
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before + 1)
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertEqual(entry["picture"], self.advent)
+        self.assertIn("thumbnail could not be set", entry["note"])
+        self.net.routes = OK_ROUTES
+        engine.run_due(self.store, self.vault, now + timedelta(minutes=5))
+        self.assertEqual(len(sets()), before + 1)     # waits RETRY_AFTER
+        engine.run_due(self.store, self.vault, now + timedelta(minutes=16))
+        self.assertNotIn("picture_tried", self.store.entry("s1", "2026-12-13", "yt"))
+        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], self.green)
+        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["note"], "")   # the failed try's note is gone
+
+    def _resend_after(self, status, later):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        self.store.schedules[0]["overrides"]["2026-12-13"] = {"time": "20:00"}   # still ahead a day later
+        now = datetime(2026, 12, 12, 10)
+        engine.run_due(self.store, self.vault, now)
+        cy["advent"] = self.green
+        self.net.routes = [("thumbnails/set", status, {"error": {"message": "nope"}})] + OK_ROUTES
+        sets = lambda: len([c for c in self.net.calls if "thumbnails/set" in c["url"]])
+        engine.run_due(self.store, self.vault, now)
+        first = sets()
+        engine.run_due(self.store, self.vault, now + later)
+        return sets() - first
+
+    def test_a_refused_resend_is_not_retried_after_a_quarter_hour(self):
+        self.assertEqual(self._resend_after(403, timedelta(minutes=16)), 0)
+
+    def test_a_refused_resend_is_retried_after_a_day(self):
+        self.assertEqual(self._resend_after(403, timedelta(hours=24, minutes=1)), 1)
+
+    def test_another_failed_resend_is_retried_after_a_quarter_hour(self):
+        self.assertEqual(self._resend_after(500, timedelta(minutes=16)), 1)
+
+    def test_the_same_picture_in_another_data_folder_is_not_sent_again(self):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        now = datetime(2026, 12, 12, 10)
+        engine.run_due(self.store, self.vault, now)
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        sets = lambda: len([c for c in self.net.calls if "thumbnails/set" in c["url"]])
+        before = sets()
+        other = os.path.join(self.dir.name, "elsewhere")
+        os.makedirs(os.path.join(other, "pictures"))
+        shutil.copy(pictures.path(self.advent), os.path.join(other, "pictures", self.advent))
+        old = os.environ["STREAM_SCHEDULER_DATA_DIR"]
+        os.environ["STREAM_SCHEDULER_DATA_DIR"] = other
+        self.addCleanup(os.environ.__setitem__, "STREAM_SCHEDULER_DATA_DIR", old)
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(sets(), before)
+        entry["picture"] = os.path.join(old, "pictures", self.advent)   # an entry from before: the old full path
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(sets(), before)
+
+
+class BannerTest(Base):
+    ROUTES = [
+        ("channelBanners/insert", 200, {"url": "https://yt/b1"}),
+        ("GET channels", 200, {"items": [{"id": "UC1", "brandingSettings": {
+            "channel": {"description": "Our church", "keywords": "faith"},
+            "image": {"bannerExternalUrl": "https://yt/orig"}}}]}),
+        ("PUT channels", 200, {}),
+    ]
+
+    def setUp(self):
+        super().setUp()
+        self.old_dir = os.environ.get("STREAM_SCHEDULER_DATA_DIR")
+        os.environ["STREAM_SCHEDULER_DATA_DIR"] = os.path.join(self.dir.name, "data")
+        self.addCleanup(self.restore_dir)
+        self.net.routes = self.ROUTES + list(OK_ROUTES)
+        self.advent, self.everyday = (pictures.add(self.png(c)) for c in (0x112233, 0x445566))
+        self.store.settings["church_year"] = {
+            "tradition": "lutheran3", "thumbnails": {}, "banners": {"advent": self.advent},
+            "banner_everyday": self.everyday, "banner_channels": ["yt"]}
+
+    def restore_dir(self):
+        if self.old_dir is None:
+            os.environ.pop("STREAM_SCHEDULER_DATA_DIR", None)
+        else:
+            os.environ["STREAM_SCHEDULER_DATA_DIR"] = self.old_dir
+
+    def png(self, colour):
+        path = os.path.join(self.dir.name, f"banner{colour:x}.png")
+        image = QImage(2560, 1440, QImage.Format_RGB32)
+        image.fill(colour)
+        self.assertTrue(image.save(path))
+        return path
+
+    def calls(self, method, part):
+        return [c for c in self.net.calls if c["method"] == method and part in c["url"]]
+
+    def test_sets_once_per_season_and_keeps_branding(self):
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(made[0]["kind"], "banner")
+        self.assertEqual(made[0]["schedule_id"], "")
+        self.assertTrue(made[0]["id"])
+        put = self.calls("PUT", "/channels")[0]
+        sent = json.loads(put["data"])["brandingSettings"]
+        self.assertEqual(sent["channel"], {"description": "Our church", "keywords": "faith"})
+        self.assertEqual(sent["image"]["bannerExternalUrl"], "https://yt/b1")
+        self.assertEqual(json.loads(put["data"])["id"], "UC1")
+        self.assertEqual(self.store.destination("yt")["banner_original"], "https://yt/orig")
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 12, 6, 9)), [])
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+
+    def test_everyday_then_leave_alone(self):
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 12, 25, 9))   # Christmas: no banner of its own
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+        self.net.calls.clear()
+        self.store.destination("yt").pop("banner_last")
+        self.store.settings["church_year"]["banner_everyday"] = ""
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 12, 25, 9)), [])
+        self.assertEqual(self.net.calls, [])
+
+    def test_turning_off_puts_the_original_back_without_upload(self):
+        for how in ("channels", "tradition"):
+            with self.subTest(how):
+                dest = self.store.destination("yt")
+                for key in ("banner_last", "banner_original", "banner_tried"):
+                    dest.pop(key, None)
+                cy = self.store.settings["church_year"]
+                cy.update(tradition="lutheran3", banner_channels=["yt"])
+                engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+                self.net.calls.clear()
+                if how == "channels":
+                    cy["banner_channels"] = []
+                else:
+                    cy["tradition"] = ""
+                made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 10))
+                self.assertEqual([(e["status"], e["title"]) for e in made], [("created", "Original banner put back")])
+                self.assertEqual(self.calls("POST", "channelBanners/insert"), [])
+                puts = self.calls("PUT", "/channels")
+                self.assertEqual(len(puts), 1)
+                self.assertEqual(json.loads(puts[0]["data"])["brandingSettings"]["image"]["bannerExternalUrl"],
+                                 "https://yt/orig")
+                self.assertNotIn("banner_last", dest)
+                self.assertNotIn("banner_original", dest)
+                self.net.calls.clear()
+                self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 20)), [])
+                self.assertEqual(self.net.calls, [])
+
+    def test_off_when_the_channel_had_no_banner(self):
+        self.net.routes[:0] = [("GET channels", 200, {"items": [{"id": "UC1", "brandingSettings": {}}]})]
+        engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(self.store.destination("yt")["banner_original"], "")
+        self.net.calls.clear()
+        self.store.settings["church_year"]["banner_channels"] = []
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 10))
+        self.assertEqual(made[0]["status"], "created")
+        self.assertIn("YouTube cannot remove one", made[0]["note"])
+        self.assertEqual(self.net.calls, [])
+        self.assertNotIn("banner_last", self.store.destination("yt"))
+
+    def test_refused_is_reported_and_retried_later(self):
+        self.net.routes[:0] = [("channelBanners/insert", 403, {"error": {
+            "message": "The channel is not verified.", "errors": [{"reason": "forbidden"}]}})]
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(made[0]["status"], "failed")
+        self.assertIn("not verified", made[0]["note"])
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 10)), [])   # waits
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 25)), [])
+        self.assertEqual(len(engine.banner_due(self.store, self.vault, datetime(2026, 11, 30, 0, 6))), 1)
+
+    def test_outside_every_season_the_everyday_banner_is_used(self):
+        self.store.settings["church_year"]["tradition"] = "none"
+        made = engine.banner_due(self.store, self.vault, datetime(2027, 2, 15, 9))
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2027, 2, 16, 9)), [])   # once
+        self.store.settings["church_year"]["banner_everyday"] = ""
+        self.store.destination("yt").pop("banner_last")
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2027, 2, 17, 9)), [])   # nothing to put
+
+    def test_a_channel_whose_branding_has_a_null_image(self):
+        self.net.routes = [("GET channels", 200, {"items": [{"id": "UC1", "brandingSettings": {"image": None}}]})] \
+            + self.net.routes
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(self.store.destination("yt")["banner_original"], "")
+
+    def test_a_refusal_waits_a_day_but_other_errors_a_quarter_hour(self):
+        self.net.routes = [("channelBanners/insert", 403, {"error": {"message": "No."}})] + self.net.routes
+        engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 21)), [])
+        self.assertEqual(len(engine.banner_due(self.store, self.vault, datetime(2026, 11, 30, 0, 6))), 1)
+
+    def test_a_retry_does_not_send_the_picture_again(self):
+        self.net.routes = [("PUT channels", 500, {})] + self.net.routes
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(made[0]["status"], "failed")
+        self.net.routes.pop(0)
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 21))
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+        self.assertEqual(json.loads(self.calls("PUT", "/channels")[-1]["data"])["brandingSettings"]["image"]
+                         ["bannerExternalUrl"], "https://yt/b1")
+        self.assertNotIn("banner_uploaded", self.store.destination("yt"))
+
+    def test_missing_picture_counts_as_empty(self):
+        os.remove(pictures.path(self.advent))
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(len(made), 1)   # the everyday one is used instead
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+
+    def test_success_clears_the_retry_wait(self):
+        self.net.routes[:0] = [("channelBanners/insert", 500, {})]
+        engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertIn("banner_tried", self.store.destination("yt"))
+        self.net.routes.pop(0)
+        engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 30))
+        self.assertNotIn("banner_tried", self.store.destination("yt"))
+
+    def test_banner_entries_are_reported_in_their_own_words(self):
+        import notify
+        sent = []
+        real = notify.send
+        notify.send = lambda store, vault, title, text, url="", urgent=False: sent.append((title, text)) or True
+        self.addCleanup(setattr, notify, "send", real)
+        notify.settings(self.store)["channels"]["discord"] = {"on": True}
+        self.net.routes[:0] = [("channelBanners/insert", 403, {"error": {"message": "Not verified."}})]
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        notify.report_entries(self.store, self.vault, made)
+        notify.report_entries(self.store, self.vault, made)
+        self.assertEqual([t for t, _ in sent], ["The channel banner could not be changed"])
+        self.assertIn("Not verified.", sent[0][1])
+        self.assertNotIn("15 minutes", sent[0][1])
+        self.assertIn("tries again later", sent[0][1])
+        self.assertIn("Our channel", sent[0][1])
+        again = engine.banner_due(self.store, self.vault, datetime(2026, 11, 30, 0, 30))   # tried again, same refusal
+        self.assertEqual(again[0]["attempts"], 2)
+        notify.report_entries(self.store, self.vault, again)
+        self.assertEqual(len(sent), 1)
 
 
 class WixTest(Base):
