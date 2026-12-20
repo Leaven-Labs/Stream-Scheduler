@@ -59,7 +59,7 @@ class _Lutheran3:
     SLOTS = [
         ("advent", "Advent", []),
         ("christmas", "Christmas", [("christmas_eve", "Christmas Eve"), ("christmas_day", "Christmas Day")]),
-        ("epiphany", "Epiphany", [("epiphany", "Epiphany"), ("baptism", "Baptism of Our Lord"),
+        ("epiphany", "Epiphany", [("epiphany_day", "Epiphany"), ("baptism", "Baptism of Our Lord"),
                                   ("transfiguration", "Transfiguration of Our Lord")]),
         ("lent", "Lent", [("ash_wednesday", "Ash Wednesday")]),
         ("holy_week", "Holy Week", [("palm_sunday", "Palm Sunday"), ("maundy_thursday", "Maundy Thursday"),
@@ -88,10 +88,16 @@ class _Lutheran3:
         ends = [f for _, f in firsts[1:]] + [self.advent1(year + 1)]
         return [(sid, first, end - timedelta(days=1)) for (sid, first), end in zip(firsts, ends)]
 
+    EVE_FEAST = "christmas_eve"
+
+    def eve(self, year):
+        """The date of the feast that starts in the evening of its date (Christmas Eve), or None."""
+        return date(year, 12, 24)
+
     def feast(self, d):
         """The feast kept on day `d` (Christmas Eve is a matter of the hour, so not here), or None."""
         e, sunday = self.easter(d.year), d.weekday() == 6
-        fixed = {date(d.year, 12, 25): "christmas_day", date(d.year, 1, 6): "epiphany"}
+        fixed = {date(d.year, 12, 25): "christmas_day", date(d.year, 1, 6): "epiphany_day"}
         moving = {-49: "transfiguration", -46: "ash_wednesday", -7: "palm_sunday", -3: "maundy_thursday",
                   -2: "good_friday", 0: "easter_day", 39: "ascension", 49: "pentecost_day", 56: "trinity"}
         if d in fixed:
@@ -114,10 +120,11 @@ class _Lutheran3:
         if season == "advent":
             return "%s Sunday in Advent" % _ordinal((d - self.advent1(d.year)).days // 7 + 1)
         if season == "christmas":
-            return "%s Sunday after Christmas" % _ordinal((d - date(d.year if d.month == 12 else d.year - 1,
-                                                                    12, 25)).days // 7 + 1)
+            xmas = date(d.year if d.month == 12 else d.year - 1, 12, 25)
+            first = xmas + timedelta(days=7 - (xmas.weekday() + 1) % 7)   # the first Sunday after Dec 25
+            return "%s Sunday after Christmas" % _ordinal((d - first).days // 7 + 1)
         if season == "epiphany":
-            return "%s Sunday after Epiphany" % _ordinal((d - date(d.year, 1, 6)).days // 7 + 1)
+            return "%s Sunday after Epiphany" % _ordinal((d - _sunday_on_or_before(date(d.year, 1, 13))).days // 7 + 1)   # from the Baptism
         if season == "lent":
             return "%s Sunday in Lent" % _ordinal((d - e).days // 7 + 7)
         if season == "easter":
@@ -164,22 +171,25 @@ def day(tradition, when, orthodox_calendar="new"):
 
     Gives date (the church day, after the evening rule), season / season_name (of the date),
     feast / feast_name, picture_season (the season the feast belongs to, else the season) and
-    name (the feast's name, else a Sunday's name, else "").
+    name (the feast's name, else a Sunday's name, else ""). Consumers use season_name / picture_season
+    (not season) for names, tags and pictures: on Christmas Eve, season is still Advent.
     """
     cal = _calendar(tradition, orthodox_calendar)
     if not cal:
         return None
     d = when.date()
-    eve = (d.month, d.day) == (12, 24) and when.time() >= EVENING
+    eve = cal.eve(d.year) == d and when.time() >= EVENING
     if when.time() >= EVENING and not eve:
         tomorrow = d + timedelta(days=1)
         if tomorrow.weekday() == 6 or cal.feast(tomorrow):
             d = tomorrow
-    feast = "christmas_eve" if eve else cal.feast(d)
+    feast = cal.EVE_FEAST if eve else cal.feast(d)
     season = _season_on(cal, d)
     names = {sid: name for sid, name, _ in cal.SLOTS}
     feast_names = {f: (n, sid) for sid, _, feasts in cal.SLOTS for f, n in feasts}
+    if not feast and not season:
+        return None
     feast_name, parent = feast_names[feast] if feast else ("", season)
-    sunday = cal.sunday_name(d, season) if d.weekday() == 6 else ""
+    sunday = cal.sunday_name(d, season) if d.weekday() == 6 and season else ""
     return {"date": d, "season": season, "season_name": names[parent], "feast": feast,
             "feast_name": feast_name, "picture_season": parent, "name": feast_name or sunday}

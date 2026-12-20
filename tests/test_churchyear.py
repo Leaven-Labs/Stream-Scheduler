@@ -36,7 +36,7 @@ class ChurchYearTests(unittest.TestCase):
 
     def test_other_feasts(self):
         d = lambda y, m, dd: churchyear.day("lutheran3", datetime(y, m, dd, 10))["feast"]
-        self.assertEqual(d(2027, 1, 6), "epiphany")
+        self.assertEqual(d(2027, 1, 6), "epiphany_day")
         self.assertEqual(d(2027, 1, 10), "baptism")
         self.assertEqual(d(2027, 3, 21), "palm_sunday")
         self.assertEqual(d(2027, 3, 25), "maundy_thursday")
@@ -83,11 +83,18 @@ class ChurchYearTests(unittest.TestCase):
         self.assertEqual(n(2027, 6, 6), "Third Sunday after Pentecost")
         self.assertEqual(churchyear.day("lutheran3", datetime(2027, 3, 3, 19, 0))["name"], "")   # a Wednesday
 
+    def test_sunday_names_when_christmas_or_epiphany_is_a_sunday(self):
+        n = lambda y, m, dd: churchyear.day("lutheran3", datetime(y, m, dd, 9))["name"]
+        self.assertEqual(n(2030, 1, 13), "Baptism of Our Lord")
+        self.assertEqual(n(2030, 1, 20), "Second Sunday after Epiphany")
+        self.assertEqual(n(2023, 1, 1), "First Sunday after Christmas")
+
     def test_slots_and_seasons(self):
         ids = [s["id"] for s in churchyear.slots("lutheran3")]
         self.assertEqual(ids, ["advent", "christmas", "epiphany", "lent", "holy_week", "easter", "pentecost"])
         christmas = churchyear.slots("lutheran3")[1]
         self.assertEqual([f["id"] for f in christmas["feasts"]], ["christmas_eve", "christmas_day"])
+        self.assertIn("epiphany_day", [f["id"] for s in churchyear.slots("lutheran3") for f in s["feasts"]])
         span = churchyear.seasons("lutheran3", date(2026, 11, 1), date(2027, 1, 10))
         self.assertEqual([s[0] for s in span], ["pentecost", "advent", "christmas", "epiphany"])
         self.assertEqual(span[1][2:], (date(2026, 11, 29), date(2026, 12, 24)))
