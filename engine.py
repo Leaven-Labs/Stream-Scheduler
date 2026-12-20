@@ -26,6 +26,7 @@ from store import new_id
 MIN_AHEAD = timedelta(minutes=12)    # Facebook refuses a start less than 10 minutes away
 MAX_AHEAD = timedelta(days=7)        # ... or more than 7 days away
 RETRY_AFTER = timedelta(minutes=15)  # wait this long before trying a failed one again
+BANNER_REFUSED_WAIT = timedelta(hours=24)   # YouTube said no (403) or the quota is used up: not before tomorrow
 LOOK_AHEAD = timedelta(days=28)
 # The kinds of destination in use. Facebook is switched off: it no longer lets an app like this one
 # schedule a live video with the Page's persistent stream key. Its code (facebook.py) is kept.
@@ -338,7 +339,8 @@ def banner_due(store, vault, now=None):
         on = bool(tradition) and dest["id"] in chosen
         if not on and not dest.get("banner_last") and "banner_original" not in dest:
             continue
-        if dest.get("banner_tried") and now - datetime.fromisoformat(dest["banner_tried"]) < RETRY_AFTER:
+        wait = BANNER_REFUSED_WAIT if dest.get("banner_slow") else RETRY_AFTER
+        if dest.get("banner_tried") and now - datetime.fromisoformat(dest["banner_tried"]) < wait:
             continue
         if on:
             if not season:
@@ -351,8 +353,8 @@ def banner_due(store, vault, now=None):
                 continue
             entry = _banner_entry(dest, now, first.isoformat(), f"{season_name} banner", "failed", "")
         elif not dest.get("banner_last"):   # nothing was ever changed (the first try failed): just forget it
-            dest.pop("banner_original", None)
-            dest.pop("banner_tried", None)
+            for gone in ("banner_original", "banner_tried", "banner_slow", "banner_uploaded"):
+                dest.pop(gone, None)
             store.save()
             continue
         else:
@@ -365,8 +367,13 @@ def banner_due(store, vault, now=None):
                 if "banner_original" not in dest:   # the first time: remember the banner to put back
                     dest["banner_original"] = youtube.current_banner(token)[1].get("image", {}).get(
                         "bannerExternalUrl", "")
-                youtube.point_banner(token, youtube.upload_banner(token, pictures.path(name)))
+                sent = dest.get("banner_uploaded") or {}
+                if sent.get("key") != key:   # a retry does not send the picture again: that costs quota
+                    sent = dest["banner_uploaded"] = {"key": key, "url": youtube.upload_banner(
+                        token, pictures.path(name))}
+                youtube.point_banner(token, sent["url"])
                 dest["banner_last"] = key
+                dest.pop("banner_uploaded", None)
             elif dest.get("banner_original"):
                 youtube.point_banner(token, dest["banner_original"])
                 entry["note"] = "The channel's own banner is back."
@@ -375,13 +382,16 @@ def banner_due(store, vault, now=None):
                 entry["note"] = ("The channel had no banner before; YouTube cannot remove one, "
                                  "so the last one stays.")
             if not on:
-                for gone in ("banner_last", "banner_original"):
+                for gone in ("banner_last", "banner_original", "banner_uploaded"):
                     dest.pop(gone, None)
             dest.pop("banner_tried", None)
+            dest.pop("banner_slow", None)
             entry["status"] = "created"
         except (net.ApiError, vault_module.VaultError) as exc:
             entry["note"] = str(exc)
             dest["banner_tried"] = now.strftime("%Y-%m-%dT%H:%M:%S")
+            dest["banner_slow"] = exc.status == 403 or exc.reason in ("quotaExceeded", "dailyLimitExceeded") \
+                if isinstance(exc, net.ApiError) else False
         except Exception as exc:   # a bug must not stop the other channels
             entry["note"] = f"Unexpected error: {type(exc).__name__}: {exc}"
             dest["banner_tried"] = now.strftime("%Y-%m-%dT%H:%M:%S")

@@ -161,7 +161,7 @@ class EngineTest(Base):
 
     def test_nothing_before_saturday_morning(self):
         self.assertEqual(engine.run_due(self.store, self.vault, datetime(2027, 11, 13, 8, 59)), [])
-        self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])
+        self.assertEqual(self.net.calls, [])
 
     def test_saturday_creates_both_once(self):
         now = datetime(2027, 11, 13, 9, 0)
@@ -504,7 +504,7 @@ class BannerTest(Base):
         self.old_dir = os.environ.get("STREAM_SCHEDULER_DATA_DIR")
         os.environ["STREAM_SCHEDULER_DATA_DIR"] = os.path.join(self.dir.name, "data")
         self.addCleanup(self.restore_dir)
-        self.net.routes[:0] = self.ROUTES
+        self.net.routes = self.ROUTES + list(OK_ROUTES)
         self.advent, self.everyday = (pictures.add(self.png(c)) for c in (0x112233, 0x445566))
         self.store.settings["church_year"] = {
             "tradition": "lutheran3", "thumbnails": {}, "banners": {"advent": self.advent},
@@ -549,7 +549,7 @@ class BannerTest(Base):
         self.store.destination("yt").pop("banner_last")
         self.store.settings["church_year"]["banner_everyday"] = ""
         self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 12, 25, 9)), [])
-        self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])
+        self.assertEqual(self.net.calls, [])
 
     def test_turning_off_puts_the_original_back_without_upload(self):
         for how in ("channels", "tradition"):
@@ -576,7 +576,7 @@ class BannerTest(Base):
                 self.assertNotIn("banner_original", dest)
                 self.net.calls.clear()
                 self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 20)), [])
-                self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])
+                self.assertEqual(self.net.calls, [])
 
     def test_off_when_the_channel_had_no_banner(self):
         self.net.routes[:0] = [("GET channels", 200, {"items": [{"id": "UC1", "brandingSettings": {}}]})]
@@ -587,7 +587,7 @@ class BannerTest(Base):
         made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 10))
         self.assertEqual(made[0]["status"], "created")
         self.assertIn("YouTube cannot remove one", made[0]["note"])
-        self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])
+        self.assertEqual(self.net.calls, [])
         self.assertNotIn("banner_last", self.store.destination("yt"))
 
     def test_refused_is_reported_and_retried_later(self):
@@ -597,7 +597,26 @@ class BannerTest(Base):
         self.assertEqual(made[0]["status"], "failed")
         self.assertIn("not verified", made[0]["note"])
         self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 10)), [])   # waits
-        self.assertEqual(len(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 25))), 1)
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 25)), [])
+        self.assertEqual(len(engine.banner_due(self.store, self.vault, datetime(2026, 11, 30, 0, 6))), 1)
+
+    def test_a_refusal_waits_a_day_but_other_errors_a_quarter_hour(self):
+        self.net.routes = [("channelBanners/insert", 403, {"error": {"message": "No."}})] + self.net.routes
+        engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 21)), [])
+        self.assertEqual(len(engine.banner_due(self.store, self.vault, datetime(2026, 11, 30, 0, 6))), 1)
+
+    def test_a_retry_does_not_send_the_picture_again(self):
+        self.net.routes = [("PUT channels", 500, {})] + self.net.routes
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(made[0]["status"], "failed")
+        self.net.routes.pop(0)
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 21))
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+        self.assertEqual(json.loads(self.calls("PUT", "/channels")[-1]["data"])["brandingSettings"]["image"]
+                         ["bannerExternalUrl"], "https://yt/b1")
+        self.assertNotIn("banner_uploaded", self.store.destination("yt"))
 
     def test_missing_picture_counts_as_empty(self):
         os.remove(pictures.path(self.advent))
@@ -627,7 +646,7 @@ class BannerTest(Base):
         self.assertEqual([t for t, _ in sent], ["The channel banner could not be changed"])
         self.assertIn("Not verified.", sent[0][1])
         self.assertIn("Our channel", sent[0][1])
-        again = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 30))   # tried again, same refusal
+        again = engine.banner_due(self.store, self.vault, datetime(2026, 11, 30, 0, 30))   # tried again, same refusal
         self.assertEqual(again[0]["attempts"], 2)
         notify.report_entries(self.store, self.vault, again)
         self.assertEqual(len(sent), 1)
@@ -778,7 +797,7 @@ class PlatformTest(Base):
         urllib.request.urlopen(f"{redirect}/?state=forged&code=EVIL", timeout=5).read()
         thread.join(10)
         self.assertEqual(len(errors), 1)
-        self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])  # the forged code was never sent to Google
+        self.assertEqual(self.net.calls, [])  # the forged code was never sent to Google
 
 
 class VaultTest(unittest.TestCase):
