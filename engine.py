@@ -281,6 +281,8 @@ def refresh_pictures(store, vault, now=None):
             if (dest["kind"] != "youtube" or not entry or entry["status"] != "created"
                     or "picture" not in entry or entry["picture"] == item["thumbnail"]):
                 continue
+            if entry.get("picture_tried") and now - datetime.fromisoformat(entry["picture_tried"]) < RETRY_AFTER:
+                continue   # a failed try waits, like every retry: thumbnails.set costs YouTube quota
             try:
                 token = youtube.access_token(dest["client_id"], vault.get(dest["id"], "client_secret"),
                                              vault.get(dest["id"], "refresh_token"))
@@ -289,8 +291,10 @@ def refresh_pictures(store, vault, now=None):
                 if notes:
                     raise net.ApiError(" ".join(notes))
                 entry["picture"] = item["thumbnail"]
+                entry.pop("picture_tried", None)
             except (net.ApiError, vault_module.VaultError) as exc:
                 entry["note"] = str(exc)
+                entry["picture_tried"] = now.strftime("%Y-%m-%dT%H:%M:%S")
             touched.append(entry)
     if touched:
         store.save()

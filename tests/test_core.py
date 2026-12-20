@@ -7,7 +7,7 @@ import threading
 import unittest
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from PySide6.QtGui import QImage
 
@@ -475,12 +475,18 @@ class ChurchPictureTest(Base):
         engine.run_due(self.store, self.vault, now)
         cy["advent"] = self.green
         self.net.routes = [("thumbnails/set", 403, {"error": {"message": "nope"}})] + OK_ROUTES
+        sets = lambda: [c for c in self.net.calls if "thumbnails/set" in c["url"]]
+        before = len(sets())
         engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before + 1)
         entry = self.store.entry("s1", "2026-12-13", "yt")
         self.assertEqual(entry["picture"], pictures.path(self.advent))
         self.assertIn("thumbnail could not be set", entry["note"])
         self.net.routes = OK_ROUTES
-        engine.run_due(self.store, self.vault, now)
+        engine.run_due(self.store, self.vault, now + timedelta(minutes=5))
+        self.assertEqual(len(sets()), before + 1)     # waits RETRY_AFTER
+        engine.run_due(self.store, self.vault, now + timedelta(minutes=16))
+        self.assertNotIn("picture_tried", self.store.entry("s1", "2026-12-13", "yt"))
         self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], pictures.path(self.green))
 
 
