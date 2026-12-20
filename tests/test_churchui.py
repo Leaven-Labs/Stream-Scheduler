@@ -342,6 +342,28 @@ class ChurchTagTest(ChurchUiTest):
         self.assertEqual(mw.church_tag(found), "Third Sunday in Advent")
 
 
+class ElidedChipTest(ChurchUiTest):
+    def test_a_long_tag_is_cut_at_the_right_and_whole_in_the_tooltip(self):
+        from PySide6.QtWidgets import QWidget, QHBoxLayout
+        tag = "Third Sunday in Advent  ·  Advent picture (the Christmas Eve picture is missing)"
+        host = QWidget()
+        row = QHBoxLayout(host)
+        chip = ui.elided_chip(tag, "", tag)
+        row.addWidget(chip)
+        row.addStretch(1)
+        host.resize(180, 40)
+        host.show()
+        APP.processEvents()
+        self.assertTrue(chip.text().endswith("…"), chip.text())
+        self.assertTrue(chip.text().startswith("Third Sunday"))
+        self.assertLessEqual(chip.width(), 180)
+        self.assertEqual(chip.toolTip(), tag)
+        host.resize(1200, 40)
+        APP.processEvents()
+        self.assertEqual(chip.text(), tag)   # room again: the whole text
+        host.close()
+
+
 class WelcomeTest(ChurchUiTest):
     def welcome(self, opened=None):
         return churchui.WelcomeDialog(None, self.store, opened or (lambda: None))

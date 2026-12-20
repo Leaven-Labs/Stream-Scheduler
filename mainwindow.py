@@ -191,8 +191,9 @@ class UpcomingPage(Page):
         if tag:
             why = item["picture_why"]
             day_row = QHBoxLayout()
-            day_chip = ui.chip(tag, "warn" if "missing" in why or why.startswith("No ") else "", why)
-            day_chip.setMinimumWidth(1)   # a long tag is cut short rather than widening the page
+            # a long tag is cut short at the right rather than widening the page; the tooltip has it all
+            day_chip = ui.elided_chip(tag, "warn" if "missing" in why or why.startswith("No ") else "",
+                                      tag if why in tag else f"{tag}\n{why}")
             day_row.addWidget(day_chip)
             day_row.addStretch(1)
             mid.addLayout(day_row)
