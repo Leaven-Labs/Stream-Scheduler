@@ -364,6 +364,52 @@ class ChurchTagTest(ChurchUiTest):
         self.assertEqual(mw.church_tag(found), "Third Sunday in Advent")
 
 
+class PageRedrawTest(ChurchUiTest):
+    """The once-a-minute check finishing while the Windows file window is open must not break choosing a
+    picture (the 0.0.9 crash when adding church year pictures)."""
+
+    def settings_window(self):
+        import mainwindow
+        from vault import MemoryVault
+        self.store.settings["church_year"]["tradition"] = "lutheran3"
+        self.store.settings["welcomed"] = True
+        window = mainwindow.MainWindow(self.store, MemoryVault(), background=False)
+        window.show_page([p[0] for p in window.PAGES].index("settings"))
+        return window
+
+    @staticmethod
+    def deleted_later():
+        from PySide6.QtCore import QEvent
+        APP.sendPostedEvents(None, QEvent.DeferredDelete)   # what the file window's own event loop does
+
+    def test_the_minute_check_does_not_redraw_the_settings_page(self):
+        import shiboken6
+        window = self.settings_window()
+        section = window.findChild(churchui.ChurchYearSection)
+        window.worked([], None)
+        self.deleted_later()
+        self.assertTrue(shiboken6.isValid(section))
+
+    def test_a_picture_chosen_while_the_page_was_redrawn_is_saved_and_shown(self):
+        from unittest import mock
+        from PySide6.QtWidgets import QFileDialog
+        window = self.settings_window()
+        section = window.findChild(churchui.ChurchYearSection)
+        path = self.png(1280, 720)
+        settings_page = window.pages[[p[0] for p in window.PAGES].index("settings")]
+
+        def file_window(parent, *args, **kwargs):
+            settings_page.refresh()   # anything that redraws the page while the file window is open
+            self.deleted_later()
+            return path, ""
+
+        with mock.patch.object(QFileDialog, "getOpenFileName", file_window):
+            section.pick("advent", "thumbnail")   # must not raise
+        self.assertRegex(self.church()["thumbnails"]["advent"], r"\.png$")
+        shown = window.findChild(churchui.ChurchYearSection)
+        self.assertNotEqual(shown.cell_text("advent", "thumbnail"), "Uses each schedule's own thumbnail")
+
+
 class ElidedChipTest(ChurchUiTest):
     def test_a_long_tag_is_cut_at_the_right_and_whole_in_the_tooltip(self):
         from PySide6.QtWidgets import QWidget, QHBoxLayout

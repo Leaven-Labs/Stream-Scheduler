@@ -1214,7 +1214,12 @@ class MainWindow(QMainWindow):
         self.beam.set_busy(False)
         self.last_check = datetime.now()
         self.pages[0].check_button.setEnabled(True)
-        self.refresh()
+        if isinstance(self.pages[self.stack.currentIndex()], SettingsPage):
+            # Nothing on Settings depends on the scheduling, and redrawing it would delete what a file window
+            # opened from it is waiting for (and fold the church year rows and jump the scroll every minute).
+            self.side_status()
+        else:
+            self.refresh()
         entries = entries or []
         if error and self.loud and self.isVisible():
             ui.tell(self, paths.APP_NAME, str(error))
