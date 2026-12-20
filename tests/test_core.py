@@ -143,6 +143,12 @@ class EngineTest(Base):
         _, desc, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 16, 8))
         self.assertEqual(desc, "Advent today.\n\nJoin us at church.")
 
+    def test_description_without_church_words_is_untouched(self):
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "orthodox_calendar": "new"}
+        self.store.schedules[0]["description"] = "Join  us\non {weekday}."
+        _, desc, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 16, 8))
+        self.assertEqual(desc, "Join  us\non Wednesday.")
+
     def test_church_year_settings_are_not_shared_between_stores(self):
         self.assertIsNot(Store._whole({}, "x")["settings"]["church_year"],
                          Store._whole({}, "x")["settings"]["church_year"])

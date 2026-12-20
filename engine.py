@@ -56,8 +56,10 @@ def text_for(store, schedule, when):
         more.update(season=day["season_name"], feast=day["name"])
     fill = lambda text: titles.render(text, when, schedule.get("date_format", "long"), clock, more)
     title = " ".join(fill(over["title"] if over.get("title") else schedule.get("title", "")).split())
-    description = fill(over["description"] if "description" in over else schedule.get("description", "")).strip()
-    if day:   # an empty {season} or {feast} leaves a gap: close it, line by line
+    template = over["description"] if "description" in over else schedule.get("description", "")
+    description = fill(template).strip()
+    if day and re.search(r"\{(season|feast)\}", template or "", re.I):
+        # an empty {season} or {feast} leaves a gap: close it, line by line
         description = "\n".join(re.sub(r" {2,}", " ", line) for line in description.split("\n"))
     return title, description, bool(over.get("title") or "description" in over or over.get("time")
                                     or over.get("note") or over.get("thumbnail"))
