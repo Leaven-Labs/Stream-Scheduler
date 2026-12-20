@@ -307,3 +307,13 @@ class ChurchDialogsTest(ChurchUiTest):
         schedule = self.schedule(destinations=["yt"], thumbnail=os.path.join(self.src, "gone.png"))
         dialog = dialogs.PreviewDialog(None, self.store, schedule)
         self.assertFalse([l for l in dialog.findChildren(QLabel) if l.pixmap() is not None and not l.pixmap().isNull()])
+
+    def test_schedule_without_tradition_keeps_stored_follow(self):
+        dialog = dialogs.ScheduleDialog(None, self.store, self.schedule(follow_church_year=True))
+        self.assertTrue(dialog.value()["follow_church_year"])
+
+    def test_override_without_tradition_keeps_church_year(self):
+        schedule = self.schedule(follow_church_year=True, overrides={"2031-12-07": {"church_year": False}})
+        dialog = dialogs.OverrideDialog(None, self.store, self.item(schedule))
+        dialog.save()
+        self.assertIs(dialog.result.get("church_year"), False)

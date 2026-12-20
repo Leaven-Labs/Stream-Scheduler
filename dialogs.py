@@ -402,7 +402,7 @@ class ScheduleDialog(QDialog):
 
     def value(self):
         s = dict(self.schedule)
-        s.update(follow_church_year=self.church.isChecked(), name=self.name.text().strip(), weekdays=[i for i, b in enumerate(self.days) if b.isChecked()],
+        s.update(name=self.name.text().strip(), weekdays=[i for i, b in enumerate(self.days) if b.isChecked()],
                  time=self.time.time().toString("HH:mm"), lead_days=self.lead.value(),
                  create_time=self.create_time.time().toString("HH:mm"), title=self.title.text().strip(),
                  date_format=self.date_format.currentData(), description=self.description.toPlainText().strip(),
@@ -410,6 +410,10 @@ class ScheduleDialog(QDialog):
                  series=self.series.text().strip(), thumbnail=self.thumbnail.path,
                  privacy=self.privacy.currentData(), playlist=self.playlist.text().strip(),
                  starts=self.starts.value(), until=self.until.value())
+        if self.tradition():   # with none set, the stored choice is left as it was
+            s["follow_church_year"] = self.church.isChecked()
+        elif "follow_church_year" not in s:
+            s["follow_church_year"] = False
         s.pop("once", None)
         for key in ("encoder_id", "obs_checks", "obs_open", "obs_profile", "obs_collection"):
             s.pop(key, None)
@@ -612,7 +616,8 @@ class OverrideDialog(QDialog):
         if when - datetime.now() < engine.MIN_AHEAD:
             self.error.setText("That time is less than 12 minutes away, or has passed.")
             return
-        self.result = {k: v for k, v in self.result.items() if k == "skip"}
+        keep = ("skip",) if self.has_tradition else ("skip", "church_year")   # no tradition: leave it as it was
+        self.result = {k: v for k, v in self.result.items() if k in keep}
         if (title, description) != (schedule.get("title", ""), schedule.get("description", "")):
             self.result.update(title=title, description=description)
         if at != schedule["time"]:
