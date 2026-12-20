@@ -1,7 +1,12 @@
 """Made-up data to show the windows without any account: used by `app.py --uitest` and tools/screenshots.py."""
+import os
+import tempfile
 from datetime import date, datetime, timedelta
 
+from PySide6.QtGui import QColor, QImage, QPainter
+
 import engine
+import pictures
 
 
 def easter(year):
@@ -27,6 +32,30 @@ def lent_midweeks(today):
             return first, last
 
 
+def season_picture(folder, name, fill, ink):
+    """A plain 1280 x 720 picture for a demo season, with a stripe and a disc in a second colour."""
+    image = QImage(1280, 720, QImage.Format_RGB32)
+    image.fill(QColor(fill))
+    painter = QPainter(image)
+    painter.fillRect(0, 600, 1280, 120, QColor(ink))
+    painter.setBrush(QColor(ink))
+    painter.setPen(QColor(ink))
+    painter.drawEllipse(540, 210, 200, 200)
+    painter.end()
+    file = os.path.join(folder, name)
+    image.save(file)
+    return file
+
+
+def add_season_pictures(store):
+    """Violet for Advent, white and gold for Christmas, made now and kept in the app's pictures folder
+    only (never in the repository)."""
+    with tempfile.TemporaryDirectory() as folder:
+        files = {"advent": season_picture(folder, "advent.png", "#5b2a86", "#c9b3e6"),
+                 "christmas": season_picture(folder, "christmas.png", "#f7f3e8", "#c8a028")}
+        store.settings["church_year"]["thumbnails"] = {slot: pictures.add(file) for slot, file in files.items()}
+
+
 def fill(store, vault, now=None):
     now = now or datetime.now()
     first_lent, last_lent = lent_midweeks(now.date())
@@ -49,6 +78,7 @@ def fill(store, vault, now=None):
         {"id": "demo-s1", "name": "Sunday Service", "enabled": True, "weekdays": [6], "time": "08:00",
          "lead_days": 1, "create_time": "09:00", "title": "Sunday Service - {date}",
          "description": "Join us live this {weekday} at {time}.", "date_format": "long",
+         "follow_church_year": True,
          "destinations": ["demo-yt", "demo-fb"], "overrides": {}, "encoder_id": "demo-obs1", "obs_checks": [55, 20]},
         {"id": "demo-s2", "name": "Lent Evening Prayer", "enabled": True, "weekdays": [2], "time": "19:00",
          "lead_days": 2, "create_time": "12:00", "title": "{series}, week {number} | {month} {day}",
@@ -60,6 +90,9 @@ def fill(store, vault, now=None):
                                                    "security": "starttls", "user": "streams@example.org",
                                                    "to": "tech-team@example.org"}},
                             "events": {"summary": True}}
+    store.settings["church_year"]["tradition"] = "lutheran3"
+    store.settings["welcomed"] = True
+    add_season_pictures(store)
     items = engine.upcoming(store, now)
     first = next(i for i in items if i["schedule"]["id"] == "demo-s1")
     first["schedule"]["overrides"][items[-1]["date"]] = {"skip": True}

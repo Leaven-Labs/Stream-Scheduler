@@ -6,6 +6,25 @@ of each stream in the title, shows the coming stream on your website, and tells 
 > its automated tests but is **not yet confirmed with a real OBS, on a real Windows PC or on real
 > accounts**. Try each one once before relying on it.
 
+## Next release
+
+**Church year pictures**
+
+- **Choose your church's calendar** in a welcome window on first start, or in Settings → Church year:
+  Lutheran (three-year or one-year lectionary), Roman Catholic, Anglican / Episcopal, Methodist,
+  Presbyterian / Reformed or Orthodox (new or old calendar).
+- **A picture for each season and feast day,** your own, kept in the app's folder and in backups. Each
+  stream gets the picture of its service date, falling back from the feast day to its season and then to
+  the schedule's own thumbnail. A service at 4 PM or later counts as the next day; Christmas Eve has its own.
+- **`{season}` and `{feast}`** can be used in titles and descriptions. Upcoming shows the day in the church
+  year and which picture a stream will get, and tells you when a picture file is missing.
+- **The channel banner can follow the season** (a switch per channel, off by default). Switching it off
+  puts the old banner back.
+- Schedules and single streams choose whether to follow the church year; existing ones do not change.
+
+The church year pictures and the channel banner passed the automated tests but are **not yet confirmed on
+a real channel**. Try them once before relying on them.
+
 ## New in 0.0.8
 
 **OBS, checked before each service**

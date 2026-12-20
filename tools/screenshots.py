@@ -16,6 +16,7 @@ os.environ["STREAM_SCHEDULER_DATA_DIR"] = tempfile.mkdtemp()
 
 import demo  # noqa: E402
 import ui  # noqa: E402
+from churchui import WelcomeDialog  # noqa: E402
 from dialogs import ScheduleDialog  # noqa: E402
 from mainwindow import MainWindow  # noqa: E402
 from store import Store  # noqa: E402
@@ -68,6 +69,9 @@ for theme in ("dark", "light"):
         wx.go(step)
         app.processEvents()
         wx.grab().save(os.path.join(out, f"wizard-wix-{step + 1}-{theme}.png"))
+    welcome = WelcomeDialog(window, store, lambda: None)
+    welcome.go(1)
+    extra["welcome"] = welcome
     for name, dialog in extra.items():
         app.processEvents()
         dialog.grab().save(os.path.join(out, f"{name}-{theme}.png"))
