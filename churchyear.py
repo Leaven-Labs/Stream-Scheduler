@@ -88,6 +88,8 @@ class _Lutheran3:
         ends = [f for _, f in firsts[1:]] + [self.advent1(year + 1)]
         return [(sid, first, end - timedelta(days=1)) for (sid, first), end in zip(firsts, ends)]
 
+    MOVING = {-49: "transfiguration", -46: "ash_wednesday", -7: "palm_sunday", -3: "maundy_thursday",
+              -2: "good_friday", 0: "easter_day", 39: "ascension", 49: "pentecost_day", 56: "trinity"}   # days from Easter
     EVE_FEAST = "christmas_eve"
 
     def eve(self, year):
@@ -98,12 +100,10 @@ class _Lutheran3:
         """The feast kept on day `d` (Christmas Eve is a matter of the hour, so not here), or None."""
         e, sunday = self.easter(d.year), d.weekday() == 6
         fixed = {date(d.year, 12, 25): "christmas_day", date(d.year, 1, 6): "epiphany_day"}
-        moving = {-49: "transfiguration", -46: "ash_wednesday", -7: "palm_sunday", -3: "maundy_thursday",
-                  -2: "good_friday", 0: "easter_day", 39: "ascension", 49: "pentecost_day", 56: "trinity"}
         if d in fixed:
             return fixed[d]
-        if (d - e).days in moving:
-            return moving[(d - e).days]
+        if (d - e).days in self.MOVING:
+            return self.MOVING[(d - e).days]
         if sunday and d.month == 1 and 7 <= d.day <= 13:
             return "baptism"
         if d == self.advent1(d.year) - timedelta(days=7):
@@ -132,7 +132,197 @@ class _Lutheran3:
         return "%s Sunday after Pentecost" % _ordinal((d - e).days // 7 - 7)
 
 
-_CALENDARS = {"lutheran3": _Lutheran3}   # tradition id -> calendar class; the others are added with theirs
+def _without(slots, feast_id):
+    return [(sid, name, [f for f in feasts if f[0] != feast_id]) for sid, name, feasts in slots]
+
+
+class _RCL(_Lutheran3):
+    """Anglican, Methodist, Presbyterian: the same calendar as Lutheran three-year, without the Reformation."""
+    SLOTS = _without(_Lutheran3.SLOTS, "reformation")
+
+    def feast(self, d):
+        found = super().feast(d)
+        return None if found == "reformation" else found
+
+
+class _Lutheran1(_Lutheran3):
+    """Lutheran one-year: adds the pre-Lent Sundays; the Transfiguration moves to the last Sunday after Epiphany."""
+    SLOTS = [slot for sid, name, feasts in _Lutheran3.SLOTS for slot in (
+        [("pre_lent", "Pre-Lent", [("septuagesima", "Septuagesima"), ("sexagesima", "Sexagesima"),
+                                   ("quinquagesima", "Quinquagesima")])] if sid == "lent" else []) + [(sid, name, feasts)]]
+    MOVING = {**{k: v for k, v in _Lutheran3.MOVING.items() if v != "transfiguration"},
+              -70: "transfiguration", -63: "septuagesima", -56: "sexagesima", -49: "quinquagesima"}
+
+    def ranges(self, year):
+        found = []
+        for sid, first, last in super().ranges(year):
+            if sid == "epiphany":
+                e = self.easter(year + 1)
+                found += [(sid, first, e - timedelta(days=64)), ("pre_lent", e - timedelta(days=63), e - timedelta(days=47))]
+            else:
+                found.append((sid, first, last))
+        return found
+
+    def sunday_name(self, d, season):
+        return "" if season == "pre_lent" else super().sunday_name(d, season)
+
+
+class _Catholic(_Lutheran3):
+    """Roman Catholic (US): Christmas season to the Baptism of the Lord, Ordinary Time in two parts."""
+    SLOTS = [
+        ("advent", "Advent", []),
+        ("christmas", "Christmas", [("christmas_eve", "Christmas Eve"), ("christmas_day", "Christmas Day"),
+                                    ("epiphany_day", "Epiphany"), ("baptism", "Baptism of the Lord")]),
+        ("ordinary", "Ordinary Time", [("transfiguration", "Transfiguration of the Lord"), ("trinity", "Most Holy Trinity"),
+                                       ("all_saints", "All Saints"), ("christ_the_king", "Christ the King")]),
+        ("lent", "Lent", [("ash_wednesday", "Ash Wednesday")]),
+        ("holy_week", "Holy Week", [("palm_sunday", "Palm Sunday"), ("maundy_thursday", "Holy Thursday"),
+                                    ("good_friday", "Good Friday")]),
+        ("easter", "Easter", [("easter_day", "Easter Sunday"), ("ascension", "Ascension of the Lord"),
+                              ("pentecost_day", "Pentecost Sunday")]),
+    ]
+    MOVING = {k: v for k, v in _Lutheran3.MOVING.items() if v not in ("transfiguration", "pentecost_day")}
+    MOVING[49] = "pentecost_day"
+
+    @staticmethod
+    def epiphany(year):
+        """US rule: the Sunday from Jan 2 to 8."""
+        jan2 = date(year, 1, 2)
+        return jan2 + timedelta(days=(6 - jan2.weekday()) % 7)
+
+    def baptism(self, year):
+        """The Sunday after Epiphany, or the Monday after it when Epiphany is Jan 7 or 8."""
+        epi = self.epiphany(year)
+        return epi + timedelta(days=7 if epi.day <= 6 else 1)
+
+    def ranges(self, year):
+        e = self.easter(year + 1)
+        advent, next_advent = self.advent1(year), self.advent1(year + 1)
+        baptism = self.baptism(year + 1)
+        return [("advent", advent, date(year, 12, 24)), ("christmas", date(year, 12, 25), baptism),
+                ("ordinary", baptism + timedelta(days=1), e - timedelta(days=47)),
+                ("lent", e - timedelta(days=46), e - timedelta(days=8)),
+                ("holy_week", e - timedelta(days=7), e - timedelta(days=1)),
+                ("easter", e, e + timedelta(days=49)),
+                ("ordinary", e + timedelta(days=50), next_advent - timedelta(days=1))]
+
+    def feast(self, d):
+        e = self.easter(d.year)
+        if (d.month, d.day) in ((12, 25), (11, 1), (8, 6)):
+            return {(12, 25): "christmas_day", (11, 1): "all_saints", (8, 6): "transfiguration"}[(d.month, d.day)]
+        if d == self.epiphany(d.year):
+            return "epiphany_day"
+        if d == self.baptism(d.year):
+            return "baptism"
+        if (d - e).days in self.MOVING:
+            return self.MOVING[(d - e).days]
+        if d == self.advent1(d.year) - timedelta(days=7):
+            return "christ_the_king"
+        return None
+
+    def sunday_name(self, d, season):
+        if season == "ordinary":
+            if d < self.easter(d.year):
+                first = _sunday_on_or_before(self.baptism(d.year)) + timedelta(days=7)
+                n = 2 + (d - first).days // 7
+            else:
+                n = 34 - (self.advent1(d.year) - timedelta(days=7) - d).days // 7
+            return "%s Sunday in Ordinary Time" % _ordinal(n)
+        if season == "advent":
+            return "%s Sunday of Advent" % _ordinal((d - self.advent1(d.year)).days // 7 + 1)
+        if season == "lent":
+            return "%s Sunday of Lent" % _ordinal((d - self.easter(d.year)).days // 7 + 7)
+        return super().sunday_name(d, season)
+
+
+class _Orthodox:
+    """Orthodox: Pascha by the Julian rule; fixed feasts on Gregorian dates, 13 days later on the old calendar."""
+    SLOTS = [
+        ("nativity_fast", "Nativity Fast", []),
+        ("christmas", "Nativity", [("christmas_eve", "Eve of the Nativity"), ("christmas_day", "Nativity of Christ")]),
+        ("theophany", "Theophany", [("epiphany_day", "Theophany")]),
+        ("great_lent", "Great Lent", []),
+        ("holy_week", "Holy Week", [("palm_sunday", "Palm Sunday"), ("maundy_thursday", "Great and Holy Thursday"),
+                                    ("good_friday", "Great and Holy Friday")]),
+        ("pascha", "Pascha", [("easter_day", "Pascha"), ("ascension", "Ascension")]),
+        ("pentecost", "Pentecost", [("pentecost_day", "Pentecost"), ("transfiguration", "Transfiguration")]),
+    ]
+    EVE_FEAST = "christmas_eve"
+    MOVING = {-7: "palm_sunday", -3: "maundy_thursday", -2: "good_friday", 0: "easter_day",
+              39: "ascension", 49: "pentecost_day"}
+
+    def __init__(self, orthodox_calendar="new"):
+        self.shift = timedelta(days=13 if orthodox_calendar == "old" else 0)
+
+    def easter(self, year):
+        return easter(year, julian=True)
+
+    def _fixed(self, year, month, day):
+        """The Gregorian date in `year` on which the fixed feast of that (Julian-or-Gregorian) date falls."""
+        found = date(year, month, day) + self.shift
+        return found if found.year == year else date(year - 1, month, day) + self.shift
+
+    def ranges(self, year):
+        p = self.easter(year + 1)
+        firsts = [("nativity_fast", date(year, 11, 15) + self.shift), ("christmas", date(year, 12, 25) + self.shift),
+                  ("theophany", date(year + 1, 1, 6) + self.shift), ("great_lent", p - timedelta(days=48)),
+                  ("holy_week", p - timedelta(days=7)), ("pascha", p), ("pentecost", p + timedelta(days=49))]
+        ends = [f for _, f in firsts[1:]] + [date(year + 1, 11, 15) + self.shift]
+        return [(sid, first, end - timedelta(days=1)) for (sid, first), end in zip(firsts, ends)]
+
+    def eve(self, year):
+        return self._fixed(year, 12, 24)
+
+    def feast(self, d):
+        days = (d - self.easter(d.year)).days
+        if days in self.MOVING:
+            return self.MOVING[days]
+        for month, dd, feast_id in ((12, 25, "christmas_day"), (1, 6, "epiphany_day"), (8, 6, "transfiguration")):
+            if d == self._fixed(d.year, month, dd):
+                return feast_id
+        return None
+
+    def sunday_name(self, d, season):
+        p = self.easter(d.year)
+        if season == "great_lent":
+            return "%s Sunday of Great Lent" % _ordinal((d - p).days // 7 + 7)
+        if season == "pascha":
+            return "%s Sunday of Pascha" % _ordinal((d - p).days // 7 + 1)
+        if season == "pentecost":
+            return "%s Sunday after Pentecost" % _ordinal((d - p).days // 7 - 7)
+        return {"nativity_fast": "Sunday in the Nativity Fast", "christmas": "Sunday after Nativity",
+                "theophany": "Sunday after Theophany"}.get(season, "")
+
+
+class _NoCalendar:
+    """No church calendar: only Christmas (Dec 1 to Jan 6) and Easter (Palm Sunday to the Sunday after Easter)."""
+    SLOTS = [
+        ("christmas", "Christmas", [("christmas_eve", "Christmas Eve"), ("christmas_day", "Christmas Day")]),
+        ("easter", "Easter", [("good_friday", "Good Friday"), ("easter_day", "Easter Day")]),
+    ]
+    EVE_FEAST = "christmas_eve"
+
+    def __init__(self, orthodox_calendar="new"):
+        pass
+
+    def ranges(self, year):
+        e = easter(year + 1)
+        return [("christmas", date(year, 12, 1), date(year + 1, 1, 6)),
+                ("easter", e - timedelta(days=7), e + timedelta(days=7))]
+
+    def eve(self, year):
+        return date(year, 12, 24)
+
+    def feast(self, d):
+        days = (d - easter(d.year)).days
+        return {-2: "good_friday", 0: "easter_day"}.get(days) or ("christmas_day" if (d.month, d.day) == (12, 25) else None)
+
+    def sunday_name(self, d, season):
+        return ""
+
+
+_CALENDARS = {"lutheran3": _Lutheran3, "lutheran1": _Lutheran1, "catholic": _Catholic, "anglican": _RCL,
+              "methodist": _RCL, "presbyterian": _RCL, "orthodox": _Orthodox, "none": _NoCalendar}   # tradition id -> calendar class
 
 
 def _calendar(tradition, orthodox_calendar="new"):

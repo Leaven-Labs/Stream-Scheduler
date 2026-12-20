@@ -2,7 +2,7 @@
 import os
 import sys
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -98,6 +98,105 @@ class ChurchYearTests(unittest.TestCase):
         span = churchyear.seasons("lutheran3", date(2026, 11, 1), date(2027, 1, 10))
         self.assertEqual([s[0] for s in span], ["pentecost", "advent", "christmas", "epiphany"])
         self.assertEqual(span[1][2:], (date(2026, 11, 29), date(2026, 12, 24)))
+
+    def test_published_dates_other_years(self):
+        d = lambda y, m, dd: churchyear.day("lutheran3", datetime(y, m, dd, 10))["feast"]
+        for y, ash, asc, tr in ((2026, (2, 18), (5, 14), (2, 15)), (2028, (3, 1), (5, 25), (2, 27))):
+            self.assertEqual(d(y, *ash), "ash_wednesday")
+            self.assertEqual(d(y, *asc), "ascension")
+            self.assertEqual(d(y, *tr), "transfiguration")
+        self.assertEqual(churchyear.easter(2035), date(2035, 3, 25))     # early Easter
+        self.assertEqual(d(2035, 3, 25), "easter_day")
+        self.assertEqual(d(2035, 2, 7), "ash_wednesday")
+        self.assertEqual(d(2035, 5, 3), "ascension")
+        self.assertEqual(churchyear.easter(2038), date(2038, 4, 25))     # late Easter
+        self.assertEqual(d(2038, 4, 25), "easter_day")
+        self.assertEqual(d(2038, 3, 10), "ash_wednesday")
+        self.assertEqual(d(2038, 6, 3), "ascension")
+
+    def test_one_year_pre_lent(self):
+        d = churchyear.day("lutheran1", datetime(2027, 1, 24, 9))
+        self.assertEqual((d["season"], d["feast"]), ("pre_lent", "septuagesima"))
+        self.assertEqual(churchyear.day("lutheran1", datetime(2028, 2, 13, 9))["feast"], "septuagesima")
+        self.assertNotIn("pre_lent", [s["id"] for s in churchyear.slots("lutheran3")])
+        self.assertEqual(churchyear.day("lutheran1", datetime(2027, 1, 23, 9))["season"], "epiphany")
+        self.assertEqual(churchyear.day("lutheran1", datetime(2027, 2, 9, 9))["season"], "pre_lent")
+        self.assertEqual(churchyear.day("lutheran1", datetime(2027, 2, 10, 9))["feast"], "ash_wednesday")
+        self.assertEqual(churchyear.day("lutheran1", datetime(2027, 1, 17, 9))["feast"], "transfiguration")
+
+    def test_catholic(self):
+        d = lambda y, m, dd: churchyear.day("catholic", datetime(y, m, dd, 9))
+        self.assertEqual(d(2027, 1, 3)["feast"], "epiphany_day")       # US: the Sunday Jan 2-8
+        self.assertEqual(d(2027, 1, 9)["season"], "christmas")         # Christmas runs to the Baptism
+        self.assertEqual(d(2027, 1, 10)["feast"], "baptism")
+        self.assertEqual(d(2027, 1, 11)["season"], "ordinary")
+        self.assertEqual(d(2027, 1, 17)["name"], "Second Sunday in Ordinary Time")
+        self.assertEqual(d(2026, 8, 6)["feast"], "transfiguration")
+        self.assertEqual(d(2027, 6, 6)["season"], "ordinary")
+        self.assertEqual(d(2027, 6, 6)["name"], "Tenth Sunday in Ordinary Time")
+        self.assertEqual(d(2027, 11, 21)["name"], "Christ the King")
+        self.assertEqual(d(2027, 11, 14)["name"], "Thirty-third Sunday in Ordinary Time")
+        self.assertNotIn("reformation", [f["id"] for s in churchyear.slots("catholic") for f in s["feasts"]])
+        self.assertEqual(d(2026, 12, 13)["name"], "Third Sunday of Advent")
+        self.assertEqual(d(2027, 2, 14)["name"], "First Sunday of Lent")
+        self.assertEqual(d(2027, 5, 16)["feast"], "pentecost_day")
+        self.assertEqual(d(2027, 5, 17)["season"], "ordinary")
+
+    def test_catholic_baptism_on_monday(self):
+        d = lambda y, m, dd: churchyear.day("catholic", datetime(y, m, dd, 9))
+        self.assertEqual(d(2029, 1, 7)["feast"], "epiphany_day")       # Epiphany Jan 7
+        self.assertEqual(d(2029, 1, 8)["feast"], "baptism")
+        self.assertEqual(d(2029, 1, 14)["name"], "Second Sunday in Ordinary Time")
+
+    def test_rcl_family_names(self):
+        for t in ("anglican", "methodist", "presbyterian"):
+            self.assertEqual(churchyear.day(t, datetime(2027, 3, 28, 9))["feast"], "easter_day")
+            self.assertEqual(churchyear.day(t, datetime(2026, 11, 22, 9))["feast"], "christ_the_king")
+            self.assertIsNone(churchyear.day(t, datetime(2026, 10, 31, 9))["feast"])
+        self.assertNotIn("reformation", [f["id"] for s in churchyear.slots("anglican") for f in s["feasts"]])
+
+    def test_orthodox(self):
+        new = lambda y, m, dd, h=9: churchyear.day("orthodox", datetime(y, m, dd, h), "new")
+        old = lambda y, m, dd, h=9: churchyear.day("orthodox", datetime(y, m, dd, h), "old")
+        self.assertEqual(new(2027, 5, 2)["feast"], "easter_day")       # Pascha
+        self.assertEqual(new(2027, 5, 2)["season"], "pascha")
+        self.assertEqual(new(2027, 3, 15)["season"], "great_lent")     # Clean Monday = Pascha - 48
+        self.assertEqual(new(2027, 3, 14)["season"], "theophany")
+        self.assertEqual(new(2027, 4, 17)["season"], "great_lent")     # Lazarus Saturday
+        self.assertEqual(new(2027, 4, 25)["feast"], "palm_sunday")
+        self.assertEqual(new(2026, 12, 25)["feast"], "christmas_day")
+        self.assertEqual(old(2027, 1, 7)["feast"], "christmas_day")
+        self.assertEqual(old(2026, 12, 25)["season"], "nativity_fast")
+        self.assertEqual(new(2026, 12, 25)["season_name"], "Nativity")
+        self.assertEqual(new(2026, 12, 24, 17)["feast"], "christmas_eve")
+        self.assertEqual(old(2027, 1, 6, 17)["feast"], "christmas_eve")
+        self.assertEqual(old(2027, 1, 6, 17)["picture_season"], "christmas")
+        self.assertEqual(old(2026, 12, 24, 17)["season"], "nativity_fast")
+        self.assertEqual(old(2027, 1, 19)["feast"], "epiphany_day")
+        self.assertEqual(new(2027, 1, 6)["feast"], "epiphany_day")
+        self.assertEqual(new(2027, 5, 9)["name"], "Second Sunday of Pascha")
+        self.assertEqual(new(2027, 6, 27)["name"], "First Sunday after Pentecost")
+
+    def test_no_church_calendar(self):
+        d = lambda y, m, dd, h=10: churchyear.day("none", datetime(y, m, dd, h))
+        self.assertEqual(d(2026, 12, 1)["season"], "christmas")
+        self.assertEqual(d(2027, 1, 6)["season"], "christmas")
+        self.assertIsNone(d(2027, 1, 7))
+        self.assertEqual(d(2027, 3, 21)["season"], "easter")           # Palm Sunday
+        self.assertEqual(d(2027, 4, 4)["season"], "easter")            # the Sunday after Easter
+        self.assertIsNone(d(2027, 4, 5))
+        self.assertEqual(d(2027, 3, 26)["feast"], "good_friday")
+        self.assertEqual(d(2026, 12, 24, 17)["feast"], "christmas_eve")
+        self.assertEqual([s["id"] for s in churchyear.slots("none")], ["christmas", "easter"])
+
+    def test_every_tradition_covers_three_years(self):
+        for t, _ in churchyear.TRADITIONS:
+            if t == "none":
+                continue
+            for calendar in ("new", "old"):
+                for offset in range(3 * 366):
+                    when = datetime(2026, 1, 1, 10) + timedelta(days=offset)
+                    self.assertIsNotNone(churchyear.day(t, when, calendar), f"{t} {calendar} {when:%Y-%m-%d}")
 
     def test_unknown_tradition(self):
         self.assertIsNone(churchyear.day("", datetime(2027, 1, 1, 9)))
