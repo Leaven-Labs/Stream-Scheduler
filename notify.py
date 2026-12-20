@@ -203,9 +203,11 @@ def picture_line(entry):
         return "Picture: YouTube's own picture"
     if ok:
         return f"Picture: {entry['picture_why']} \u2713 set on YouTube"
-    note = entry.get("note", "")
-    at = note.find("The thumbnail could not be")   # the thumbnail's note comes last
-    reason = note[at:].strip() if at >= 0 else ""
+    reason = entry.get("picture_note", "")
+    if not reason:   # an entry made before the thumbnail's own note was recorded
+        note = entry.get("note", "")
+        at = note.find("The thumbnail could not be")
+        reason = note[at:].strip() if at >= 0 else ""
     return f"Picture: {entry['picture_why']} \u2717 YouTube refused it: {reason[:200] or 'unknown reason'}"
 
 

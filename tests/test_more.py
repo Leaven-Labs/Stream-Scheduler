@@ -482,6 +482,13 @@ class NotifyTest(core.Base):
         long = "The thumbnail could not be set (" + "x" * 300 + ")."
         self.assertEqual(len(line({"picture_why": "w", "picture_ok": False, "note": "Other. " + long}).split(": ", 2)[2]), 200)
 
+    def test_the_refusal_reason_stops_before_the_next_note(self):
+        note = ("The thumbnail could not be set (Forbidden). YouTube allows custom thumbnails once the channel is "
+                "verified by phone: youtube.com/verify")
+        text = notify.picture_line({"picture_why": "Advent picture", "picture_ok": False, "picture_note": note,
+                                    "note": note + " Not added to the playlist (Not Found). Check the link."})
+        self.assertEqual(text, "Picture: Advent picture \u2717 YouTube refused it: " + note)
+
     def test_discord_gets_the_picture_as_a_multipart_embed(self):
         self.alert(self.scheduled())
         call = self.sent("discord.com")[0]
@@ -527,6 +534,10 @@ class NotifyTest(core.Base):
         self.assertEqual(len(calls_), 2)
         self.assertTrue(calls_[0]["headers"]["Content-Type"].startswith("multipart/"))
         self.assertEqual(calls_[1]["headers"]["Content-Type"], "application/json")
+        pushes = self.sent("api.pushover.net")
+        self.assertEqual(len(pushes), 2)
+        self.assertTrue(pushes[0]["headers"]["Content-Type"].startswith("multipart/"))
+        self.assertEqual(pushes[1]["headers"]["Content-Type"], "application/x-www-form-urlencoded")
 
     def test_the_plain_resend_counts_as_sent(self):
         answers = iter([(413, b'{"message": "too large"}'), (204, b"")])

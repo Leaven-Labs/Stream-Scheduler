@@ -495,6 +495,39 @@ class WelcomeTest(ChurchUiTest):
         args = window.tray.showMessage.call_args[0]
         self.assertEqual(args[2], mainwindow.QSystemTrayIcon.Information)
 
+    def test_tray_message_does_not_show_a_picture_youtube_refused(self):
+        import mainwindow
+        from unittest import mock
+        from PySide6.QtGui import QPixmap
+        from vault import MemoryVault
+        path = os.path.join(self.dir, "pic.png")
+        pix = QPixmap(40, 20)
+        pix.fill()
+        pix.save(path)
+        window = mainwindow.MainWindow(self.store, MemoryVault(), background=False)
+        window.tray = mock.Mock()
+        made = {"kind": "youtube", "status": "created", "title": "Sunday", "picture": path, "picture_ok": False}
+        window.worked([made], None)
+        args = window.tray.showMessage.call_args[0]
+        self.assertEqual(args[2], mainwindow.QSystemTrayIcon.Information)
+        self.assertTrue(args[1].endswith(" YouTube did not take its picture."))
+
+    def test_tray_picture_is_the_youtube_entrys_not_another_kinds(self):
+        import mainwindow
+        from unittest import mock
+        from PySide6.QtGui import QIcon, QPixmap
+        from vault import MemoryVault
+        path = os.path.join(self.dir, "pic.png")
+        pix = QPixmap(40, 20)
+        pix.fill()
+        pix.save(path)
+        window = mainwindow.MainWindow(self.store, MemoryVault(), background=False)
+        window.tray = mock.Mock()
+        site = {"kind": "wordpress", "status": "created", "title": "Sunday"}
+        video = {"kind": "youtube", "status": "created", "title": "Sunday", "picture": path, "picture_ok": True}
+        window.worked([site, video], None)
+        self.assertIsInstance(window.tray.showMessage.call_args[0][2], QIcon)
+
     def test_window_shows_it_once_only_when_visible_and_in_the_background(self):
         import mainwindow
         from unittest import mock

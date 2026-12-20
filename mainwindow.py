@@ -1236,8 +1236,12 @@ class MainWindow(QMainWindow):
             else:
                 text = f"{made[0]['title']} is scheduled on " + " and ".join(
                     sorted({KIND_NAMES.get(e['kind'], e['kind']) for e in made})) + "."
-                picture = QPixmap(engine.picture_file(made[0].get("picture")))   # null when none or unreadable
-                if picture.isNull():
+                video = next((e for e in made if e["kind"] == "youtube"), None)
+                refused = video is not None and video.get("picture_ok") is False
+                if refused:
+                    text += " YouTube did not take its picture."
+                picture = QPixmap() if video is None or refused else QPixmap(engine.picture_file(video.get("picture")))
+                if picture.isNull():   # none, unreadable or refused by YouTube: the usual icon
                     self.tray.showMessage("Stream scheduled", text, QSystemTrayIcon.Information)
                 else:
                     self.tray.showMessage("Stream scheduled", text,

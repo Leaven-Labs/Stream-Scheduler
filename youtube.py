@@ -190,7 +190,7 @@ def create_broadcast(token, title, description, start_utc, options):
                         token=token)
         except net.ApiError as exc:
             note = f"Created, but the stream key could not be attached ({exc}). Choose it in YouTube Studio."
-    dressed, picture_ok = dress(token, made["id"], title, description, options)
+    dressed, picture_ok, picture_note = dress(token, made["id"], title, description, options)
     notes = [note] + dressed
     if playlist_id(options.get("playlist", "")):
         try:
@@ -201,7 +201,7 @@ def create_broadcast(token, title, description, start_utc, options):
             notes.append(f"Not added to the playlist ({exc}). Check the playlist's link, and that it belongs "
                          "to this channel.")
     return {"id": made["id"], "url": f"https://www.youtube.com/watch?v={made['id']}",
-            "note": " ".join(n for n in notes if n), "picture_ok": picture_ok}
+            "note": " ".join(n for n in notes if n), "picture_ok": picture_ok, "picture_note": picture_note}
 
 
 def playlist_id(text):
@@ -237,9 +237,10 @@ def set_thumbnail(token, video_id, path):
 
 def dress(token, video_id, title, description, options):
     """What a broadcast gets after it exists: its category and its thumbnail. Returns notes about what
-    could not be done; neither stops the stream from being scheduled. Returns (notes, picture_ok): picture_ok is
-    True when YouTube took the thumbnail, False when it was not read or refused, None when none was sent."""
-    notes, picture_ok = [], None
+    could not be done; neither stops the stream from being scheduled. Returns (notes, picture_ok, picture_note):
+    picture_ok is True when YouTube took the thumbnail, False when it was not read or refused, None when none was
+    sent; picture_note is the thumbnail's own note ("" unless it failed)."""
+    notes, picture_ok, picture_note = [], None, ""
     if options.get("category"):
         try:   # the category belongs to the video; YouTube wants the title sent along with it
             net.request("PUT", f"{API}/videos", {"part": "snippet"}, token=token, body={
@@ -254,13 +255,15 @@ def dress(token, video_id, title, description, options):
             picture_ok = True
         except OSError as exc:
             picture_ok = False
-            notes.append(f"The thumbnail could not be read ({exc}).")
+            picture_note = f"The thumbnail could not be read ({exc})."
+            notes.append(picture_note)
         except net.ApiError as exc:
             picture_ok = False
             hint = (" YouTube allows custom thumbnails once the channel is verified by phone: "
                     "youtube.com/verify") if exc.status == 403 else ""
-            notes.append(f"The thumbnail could not be set ({exc}).{hint}")
-    return notes, picture_ok
+            picture_note = f"The thumbnail could not be set ({exc}).{hint}"
+            notes.append(picture_note)
+    return notes, picture_ok, picture_note
 
 
 def upload_banner(token, path):
@@ -305,8 +308,8 @@ def broadcast(token, broadcast_id):
 
 def update_broadcast(token, broadcast_id, title, description, start_utc, options=None):
     """Change a broadcast that has not started yet: its title, description, start time and who can watch,
-    and send its category and thumbnail again. Returns {"note", "picture_ok"}: a note about what could not
-    be done, and whether YouTube took the thumbnail (True, False, or None when none was sent)."""
+    and send its category and thumbnail again. Returns {"note", "picture_ok", "picture_note"}: a note about what could
+    not be done, and whether YouTube took the thumbnail (True, False, or None when none was sent)."""
     options = options or {}
     body = {"id": broadcast_id, "snippet": {"title": title, "description": description,
                                             "scheduledStartTime": start_utc.strftime("%Y-%m-%dT%H:%M:%SZ")}}
@@ -314,9 +317,9 @@ def update_broadcast(token, broadcast_id, title, description, start_utc, options
         body["status"] = {"privacyStatus": options["privacy"]}
     net.request("PUT", f"{API}/liveBroadcasts", {"part": ",".join(k for k in body if k != "id")}, token=token,
                 body=body)
-    dressed, picture_ok = dress(token, broadcast_id, title, description, options)
+    dressed, picture_ok, picture_note = dress(token, broadcast_id, title, description, options)
     notes = [set_auto(token, broadcast_id, options)] + dressed
-    return {"note": " ".join(n for n in notes if n), "picture_ok": picture_ok}
+    return {"note": " ".join(n for n in notes if n), "picture_ok": picture_ok, "picture_note": picture_note}
 
 
 # what YouTube reports in contentDetails but does not take back in an update

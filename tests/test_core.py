@@ -482,6 +482,8 @@ class ChurchPictureTest(Base):
         self.assertEqual(entry["status"], "created")
         self.assertIs(entry["picture_ok"], False)
         self.assertEqual(entry["picture_why"], "Advent picture")
+        self.assertTrue(entry["picture_note"].startswith("The thumbnail could not be set"))
+        self.assertNotIn("playlist", entry["picture_note"])
 
     def test_no_picture_is_recorded_as_none(self):
         engine.run_due(self.store, self.vault, datetime(2026, 12, 12, 10))

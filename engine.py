@@ -254,6 +254,7 @@ def create(store, vault, item, dest, now=None, update=False):
             entry["picture"] = picture_id(item.get("thumbnail", ""))
             entry["picture_why"] = item.get("picture_why", "")
             entry["picture_ok"] = made.get("picture_ok")
+            entry["picture_note"] = made.get("picture_note", "")
         for key in ("redo", "told"):
             entry.pop(key, None)
         if dest["kind"] == "youtube" and old.get("url") and old["url"] != made["url"]:
@@ -323,6 +324,7 @@ def refresh_pictures(store, vault, now=None):
                 entry["picture"] = picture_id(item["thumbnail"])
                 entry["picture_why"] = item.get("picture_why", "")
                 entry["picture_ok"] = True
+                entry["picture_note"] = ""
                 if entry.pop("picture_tried", None):
                     entry["note"] = ""   # the note of the failed tries is out of date now
                 entry.pop("picture_slow", None)
