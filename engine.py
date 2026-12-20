@@ -4,6 +4,7 @@ run_due() is called every minute while the app runs (and by `app.py --run` from 
 scheduler). It is safe to call again and again: a stream that was created at a destination is
 written to the history at once and is never created twice.
 """
+import os
 import re
 from datetime import datetime, time, timedelta
 
@@ -12,6 +13,7 @@ import facebook
 import net
 import obs
 import obslaunch
+import pictures
 import recurrence
 import titles
 import vault as vault_module
@@ -42,6 +44,40 @@ def church_day(store, when):
     if not church.get("tradition"):
         return None
     return churchyear.day(church["tradition"], when, church.get("orthodox_calendar", "new"))
+
+
+def follows_church_year(schedule, date_key):
+    """Whether the stream of `date_key` takes the church year's picture: this one stream's own choice
+    when it has one, else the schedule's."""
+    over = schedule.get("overrides", {}).get(date_key, {})
+    if "church_year" in over:
+        return bool(over["church_year"])
+    return bool(schedule.get("follow_church_year", False))
+
+
+def picture_for(store, schedule, when):
+    """The picture of the stream at `when`: {"path", "why", "day"}. Chosen for this stream, else (when the
+    schedule follows the church year) the feast's, then the season's picture, else the schedule's own."""
+    key = recurrence.date_key(when)
+    chosen = schedule.get("overrides", {}).get(key, {}).get("thumbnail")
+    day = church_day(store, when) if follows_church_year(schedule, key) or chosen else None
+    if chosen:
+        return {"path": chosen, "why": "Chosen for this stream", "day": day}
+    own = schedule.get("thumbnail", "")
+    if not follows_church_year(schedule, key) or not day:
+        return {"path": own, "why": "The schedule's own" if own else "YouTube's own picture", "day": day}
+    slots = (store.settings.get("church_year") or {}).get("thumbnails") or {}
+    missing = ""
+    for slot, name in ((day["feast"], day["feast_name"]), (day["picture_season"], day["season_name"])):
+        if not slot or not slots.get(slot):
+            continue
+        if pictures.exists(slots[slot]):
+            return {"path": pictures.path(slots[slot]), "why": f"{name} picture", "day": day}
+        missing = missing or name
+    why = f"No {day['season_name']} picture: " + ("the schedule's own" if own else "YouTube's own picture")
+    if missing:
+        why += f" (the {missing} picture is missing)"
+    return {"path": own, "why": why, "day": day}
 
 
 def text_for(store, schedule, when):
@@ -81,14 +117,14 @@ def upcoming(store, now=None, limit=12):
             if when <= now:
                 continue
             title, description, overridden = text_for(store, schedule, when)
+            picture = picture_for(store, schedule, when)
             targets = [(dest, store.entry(schedule["id"], key, dest["id"]))
                        for dest in (store.destination(i) for i in schedule.get("destinations", []))
                        if dest and dest["kind"] in ENABLED]
             targets.sort(key=lambda t: t[0]["kind"] != "youtube")  # YouTube first: a website shows its link
             items.append({"schedule": schedule, "when": when, "date": key, "title": title,
                           "description": description, "overridden": overridden,
-                          "thumbnail": schedule.get("overrides", {}).get(key, {}).get("thumbnail")
-                          or schedule.get("thumbnail", ""),
+                          "thumbnail": picture["path"], "picture_why": picture["why"], "church": picture["day"],
                           "skipped": bool(schedule.get("overrides", {}).get(key, {}).get("skip")),
                           "create_at": recurrence.create_at(schedule, when), "targets": targets})
     items.sort(key=lambda item: item["when"])
@@ -189,6 +225,8 @@ def create(store, vault, item, dest, now=None, update=False):
         else:
             raise net.ApiError(f"Unknown kind of destination: {dest['kind']}")
         entry.update(status="created", remote_id=made["id"], url=made["url"], note=made["note"])
+        if dest["kind"] == "youtube":
+            entry["picture"] = item.get("thumbnail", "")
         for key in ("redo", "told"):
             entry.pop(key, None)
         if dest["kind"] == "youtube" and old.get("url") and old["url"] != made["url"]:
@@ -225,7 +263,38 @@ def run_due(store, vault, now=None):
             if entry and now - datetime.fromisoformat(entry["at"]) < RETRY_AFTER:
                 continue
             done.append(create(store, vault, item, dest, now))
+    refresh_pictures(store, vault, now)
     return done
+
+
+def refresh_pictures(store, vault, now=None):
+    """Send a picture again to the coming YouTube streams whose picture has changed since they were made.
+    Streams made before pictures were tracked (no "picture" in the entry) are left alone. A failure is noted
+    and the old picture stays on record, so the next round tries again. Returns the entries touched."""
+    now = now or datetime.now()
+    touched = []
+    for item in upcoming(store, now, limit=1000):
+        if item["skipped"] or item["when"] - now < MIN_AHEAD:
+            continue
+        for dest, _ in item["targets"]:
+            entry = store.entry(item["schedule"]["id"], item["date"], dest["id"])
+            if (dest["kind"] != "youtube" or not entry or entry["status"] != "created"
+                    or "picture" not in entry or entry["picture"] == item["thumbnail"]):
+                continue
+            try:
+                token = youtube.access_token(dest["client_id"], vault.get(dest["id"], "client_secret"),
+                                             vault.get(dest["id"], "refresh_token"))
+                notes = youtube.dress(token, entry["remote_id"], item["title"], item["description"],
+                                      {"thumbnail": item["thumbnail"]})
+                if notes:
+                    raise net.ApiError(" ".join(notes))
+                entry["picture"] = item["thumbnail"]
+            except (net.ApiError, vault_module.VaultError) as exc:
+                entry["note"] = str(exc)
+            touched.append(entry)
+    if touched:
+        store.save()
+    return touched
 
 
 def verify(store, vault, now=None):
@@ -597,6 +666,9 @@ def preview(store, schedule, count=3, now=None):
     streams = []
     for when in recurrence.occurrences(schedule, now, now + timedelta(days=366))[:count]:
         title, description, _ = text_for(store, schedule, when)
+        other = schedule.get("overrides", {}).get(recurrence.date_key(when), {}).get("time")
+        at = datetime.combine(when.date(), recurrence.parse_time(other)) if other else when
+        picture = picture_for(store, schedule, at)
         dests = [d for d in (store.destination(i) for i in schedule.get("destinations", []))
                  if d and d["kind"] in ENABLED]
         dests.sort(key=lambda d: d["kind"] != "youtube")
@@ -608,7 +680,7 @@ def preview(store, schedule, count=3, now=None):
         for dest in dests:
             o = dest.get("options", {})
             if dest["kind"] == "youtube":
-                o = youtube_options(schedule, dest, schedule.get("thumbnail", ""))
+                o = youtube_options(schedule, dest, picture["path"])
                 lines = [("Who can watch", o.get("privacy", "public").capitalize()),
                          ("Starts (UTC, as YouTube is told)", recurrence.to_utc(when).strftime("%Y-%m-%d %H:%M")),
                          ("Stream key", o.get("stream_title") or "chosen in YouTube Studio"),
@@ -619,7 +691,7 @@ def preview(store, schedule, count=3, now=None):
                          ("Category", dict(youtube.CATEGORIES).get(str(o.get("category") or ""), "YouTube's own choice")),
                          ("Playlist", youtube.playlist_id(o.get("playlist", "")) or
                           ("Not understood: paste the playlist's link" if o.get("playlist") else "None")),
-                         ("Thumbnail", o["thumbnail"] or "YouTube's own picture")]
+                         ("Thumbnail", picture["why"] + (": " + os.path.basename(o["thumbnail"]) if o["thumbnail"] else ""))]
                 if o["thumbnail"] and youtube.thumbnail_problem(o["thumbnail"]):
                     problems.append(youtube.thumbnail_problem(o["thumbnail"]))
             elif dest["kind"] == "wix":
@@ -633,5 +705,5 @@ def preview(store, schedule, count=3, now=None):
             shown.append({"name": dest["name"], "kind": dest["kind"], "lines": lines})
         streams.append({"when": when, "create_at": recurrence.create_at(schedule, when), "title": title,
                         "description": description, "problems": problems, "destinations": shown,
-                        "clock": clock})
+                        "clock": clock, "picture": picture["path"]})
     return streams

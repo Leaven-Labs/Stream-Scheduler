@@ -9,9 +9,12 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+from PySide6.QtGui import QImage
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import engine
+import pictures
 import facebook
 import net
 import recurrence
@@ -42,6 +45,7 @@ OK_ROUTES = [
     ("PUT liveBroadcasts", 200, {"id": "yt123"}),
     ("oauth2.googleapis.com/token", 200, {"access_token": "ya29.access"}),
     ("liveBroadcasts/bind", 200, {"id": "yt123"}),
+    ("thumbnails/set", 200, {}),
     ("liveBroadcasts", 200, {"id": "yt123"}),
     ("/live_videos", 200, {"id": "fb456"}),
     ("fb456", 200, {"permalink_url": "/page/videos/fb456"}),
@@ -372,6 +376,112 @@ class ChangeTest(Base):
                            ("liveBroadcasts", 200, {"id": "yt999"})] + OK_ROUTES
         done = engine.check(self.store, self.vault, datetime(2027, 11, 9, 12, 5))
         self.assertEqual([(e["status"], e["remote_id"]) for e in done], [("created", "yt999")])
+
+
+class ChurchPictureTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.old_dir = os.environ.get("STREAM_SCHEDULER_DATA_DIR")
+        os.environ["STREAM_SCHEDULER_DATA_DIR"] = os.path.join(self.dir.name, "data")
+        self.addCleanup(self.restore_dir)
+        self.advent, self.eve, self.green = (pictures.add(self.png(c)) for c in (0x112233, 0x445566, 0x778899))
+        self.own, self.other = self.png(0xAA0000), self.png(0x00BB00)
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "thumbnails": {}}
+        self.store.schedules[0]["follow_church_year"] = True
+        self.store.destinations[:] = self.store.destinations[:1]
+        self.store.schedules[0]["destinations"] = ["yt"]
+
+    def restore_dir(self):
+        if self.old_dir is None:
+            os.environ.pop("STREAM_SCHEDULER_DATA_DIR", None)
+        else:
+            os.environ["STREAM_SCHEDULER_DATA_DIR"] = self.old_dir
+
+    def png(self, colour):
+        path = os.path.join(self.dir.name, f"src{colour:x}.png")
+        image = QImage(16, 9, QImage.Format_RGB32)
+        image.fill(colour)
+        self.assertTrue(image.save(path))
+        return path
+
+    def test_order_of_choice(self):
+        s = self.store.schedules[0]; cy = self.store.settings["church_year"]
+        cy["thumbnails"].update(advent=self.advent, christmas_eve=self.eve)
+        s["thumbnail"] = self.own
+        when = datetime(2026, 12, 13, 8)
+        self.assertEqual(engine.picture_for(self.store, s, when)["why"], "Advent picture")
+        s["overrides"]["2026-12-13"] = {"thumbnail": self.other}
+        self.assertEqual(engine.picture_for(self.store, s, when)["path"], self.other)
+        self.assertEqual(engine.picture_for(self.store, s, when)["why"], "Chosen for this stream")
+        s["overrides"]["2026-12-13"] = {"church_year": False}
+        self.assertEqual(engine.picture_for(self.store, s, when)["path"], self.own)
+        self.assertEqual(engine.picture_for(self.store, s, when)["why"], "The schedule's own")
+        eve = datetime(2026, 12, 24, 18)
+        self.assertEqual(engine.picture_for(self.store, s, eve)["why"], "Christmas Eve picture")
+        del cy["thumbnails"]["christmas_eve"]
+        self.assertEqual(engine.picture_for(self.store, s, eve)["why"], "No Christmas picture: the schedule's own")
+        s["thumbnail"] = ""
+        self.assertEqual(engine.picture_for(self.store, s, eve)["why"], "No Christmas picture: YouTube's own picture")
+
+    def test_existing_schedules_do_not_change(self):
+        s = self.store.schedules[0]; s.pop("follow_church_year")
+        self.store.settings["church_year"]["thumbnails"]["advent"] = self.advent
+        self.assertEqual(engine.picture_for(self.store, s, datetime(2026, 12, 13, 8))["why"], "YouTube's own picture")
+
+    def test_missing_file_falls_back(self):
+        self.store.settings["church_year"]["thumbnails"]["advent"] = "0" * 64 + ".png"
+        got = engine.picture_for(self.store, self.store.schedules[0], datetime(2026, 12, 13, 8))
+        self.assertEqual(got["path"], "")
+        self.assertTrue(got["why"].endswith("(the Advent picture is missing)"))
+
+    def test_time_change_crosses_the_evening_line(self):
+        s = self.store.schedules[0]; s["weekdays"] = [5]          # Saturdays
+        s["overrides"]["2026-11-28"] = {"time": "17:00"}
+        self.store.settings["church_year"]["thumbnails"].update(advent=self.advent, pentecost=self.green)
+        item = engine.find(self.store, "s1", "2026-11-28", now=datetime(2026, 11, 20, 9))
+        self.assertEqual(item["church"]["season"], "advent")
+        self.assertEqual(item["thumbnail"], pictures.path(self.advent))
+        self.assertEqual(engine.preview(self.store, s, 1, datetime(2026, 11, 27, 9))[0]["picture"],
+                         pictures.path(self.advent))
+
+    def test_changed_picture_is_sent_again_old_entries_left_alone(self):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        now = datetime(2026, 12, 12, 10)   # the day before Advent 3 (Dec 13)
+        engine.run_due(self.store, self.vault, now)
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertEqual(entry["status"], "created")
+        self.assertEqual(entry["picture"], pictures.path(self.advent))
+        sets = lambda: [c for c in self.net.calls if "thumbnails/set" in c["url"]]
+        before = len(sets())
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before)       # nothing changed: nothing sent
+        cy["advent"] = self.green
+        done = engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before + 1)
+        self.assertEqual(done, [])                  # no "Stream scheduled" alert for it
+        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], pictures.path(self.green))
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before + 1)
+        cy["advent"] = self.advent                  # an entry made before this feature
+        del self.store.entry("s1", "2026-12-13", "yt")["picture"]
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(len(sets()), before + 1)
+
+    def test_failed_resend_keeps_the_old_picture_to_retry(self):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        now = datetime(2026, 12, 12, 10)
+        engine.run_due(self.store, self.vault, now)
+        cy["advent"] = self.green
+        self.net.routes = [("thumbnails/set", 403, {"error": {"message": "nope"}})] + OK_ROUTES
+        engine.run_due(self.store, self.vault, now)
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertEqual(entry["picture"], pictures.path(self.advent))
+        self.assertIn("thumbnail could not be set", entry["note"])
+        self.net.routes = OK_ROUTES
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], pictures.path(self.green))
 
 
 class WixTest(Base):
