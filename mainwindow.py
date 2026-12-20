@@ -701,6 +701,9 @@ class AlertsPage(Page):
                "Before a service whose schedule names an OBS: OBS is not open, or not set to the stream key the "
                "YouTube stream is bound to. Told again at the later check if it still is not, and told when it "
                "is fixed."),
+              ("pictures", "A season has no picture yet",
+               "A stream, or a season's channel banner, within the next 14 days has no picture for its season or "
+               "feast day yet, so the schedule's own is used. Told once."),
               ("created", "A stream was scheduled", "Each new stream with its link, for example to share it.")]
 
     def __init__(self, window):

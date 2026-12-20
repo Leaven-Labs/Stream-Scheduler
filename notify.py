@@ -6,6 +6,7 @@ What can be sent (each can be switched off):
   summary  once a week: the streams of the coming seven days and whether each one is in place
   created  a stream was created, with its link
   obs      before a service, OBS is not open or not set to the stream's key (and "ready now" once fixed)
+  pictures a church season coming within 14 days has no picture (or no banner) yet
 
 The channels' secrets (webhook addresses, the mail password, Pushover's keys) are in the keychain
 under the id "notify"; what is not secret is in config.json under "notify". A message that cannot be
@@ -15,9 +16,11 @@ import smtplib
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 
+import churchyear
 import engine
 import net
 import paths
+import pictures
 import titles
 import vault as vault_module
 from vault import NOTIFY
@@ -25,7 +28,7 @@ from vault import NOTIFY
 CHANNELS = {"email": "Email", "discord": "Discord", "slack": "Slack", "pushover": "Pushover"}
 SECRETS = {"email": ["email_password"], "discord": ["discord_url"], "slack": ["slack_url"],
            "pushover": ["pushover_token", "pushover_user"]}
-EVENTS = {"failed": True, "signin": True, "summary": False, "created": False, "obs": True}
+EVENTS = {"failed": True, "signin": True, "summary": False, "created": False, "obs": True, "pictures": True}
 HEALTH_EVERY = timedelta(hours=24)
 
 
@@ -200,6 +203,47 @@ def report_missed(store, vault, now):
             _once(cfg, key)
 
 
+PICTURES_AHEAD = timedelta(days=14)
+
+
+def report_pictures(store, vault, now):
+    """Tell, once each, about a stream within 14 days whose church season has no picture, and about a
+    season starting within 14 days that has no banner (nor an everyday one) while the banner is on."""
+    cfg = settings(store)
+    if not (cfg["events"]["pictures"] and active(store)):
+        return
+    clock = store.settings.get("clock", "12")
+    for item in engine.upcoming(store, now, limit=1000):
+        if item["when"] - now > PICTURES_AHEAD:
+            break
+        if (item["skipped"] or not item["church"] or not item["picture_why"].startswith("No ")
+                or not engine.follows_church_year(item["schedule"], item["date"])):
+            continue
+        key = f"picture:{item['schedule']['id']}:{item['date']}"
+        if key not in cfg["sent"] and send(
+                store, vault, "A season has no picture yet",
+                f"{item['title']} ({titles.short_day(item['when'], clock)}) is in {item['church']['season_name']}, "
+                "which has no picture. It will use the schedule's own. Add one in Settings \u2192 Church year."):
+            _once(cfg, key)
+    church = store.settings.get("church_year") or {}
+    if not (church.get("tradition") and church.get("banner_channels")):
+        return
+    today = now.date()
+    for season_id, name, first, _ in churchyear.seasons(church["tradition"], today, today + PICTURES_AHEAD,
+                                                        church.get("orthodox_calendar", "new")):
+        if not now < datetime.combine(first, datetime.min.time()) <= now + PICTURES_AHEAD:
+            continue
+        if any(pictures.exists(n) for n in ((church.get("banners") or {}).get(season_id),
+                                            church.get("banner_everyday"))):
+            continue
+        key = f"banner:{season_id}:{first.isoformat()}"
+        if key not in cfg["sent"] and send(
+                store, vault, f"The {name} banner is missing",
+                f"{name} starts {titles.format_date(first, 'long')}. Without a banner picture for it, the "
+                "channel keeps its current banner."):
+            _once(cfg, key)
+
+
 def check_health(store, vault, now, force=False):
     """Once a day, ask every destination whether its sign-in still works. A sign-in that stopped
     working is kept in settings(store)["health"] (the app shows it) and reported once."""
@@ -308,6 +352,7 @@ def after(store, vault, entries, now=None):
     """What follows every round of work in the background: report, and look after the sign-ins."""
     now = now or datetime.now()
     for step in (lambda: report_entries(store, vault, entries), lambda: report_missed(store, vault, now),
+                 lambda: report_pictures(store, vault, now),
                  lambda: report_obs(store, vault, now), lambda: check_health(store, vault, now),
                  lambda: report_summary(store, vault, now)):
         try:

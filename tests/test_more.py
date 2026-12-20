@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import unittest
+import unittest.mock
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -337,6 +338,84 @@ class NotifyTest(core.Base):
         self.net.routes = self.extra + core.OK_ROUTES   # it works; a later failure would be reported again
         done = engine.run_due(self.store, self.vault, datetime(2027, 11, 13, 9, 40))
         self.assertNotIn("told", done[0])
+
+    def church(self, **more):
+        self.store.schedules[0]["follow_church_year"] = True
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "thumbnails": {}, **more}
+
+    def told(self):
+        return [json.loads(c["data"])["content"] for c in self.sent("discord.com")]
+
+    def test_a_season_without_a_picture_is_reported_once(self):
+        self.church()
+        notify.report_pictures(self.store, self.vault, SAT)
+        told = self.told()
+        self.assertEqual(len(told), 2)   # the streams of November 14 and 21
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(self.told(), told)
+        self.assertIn("A season has no picture yet", told[0])
+        self.assertIn("Sunday Service - November 14, 2027 (Sun, Nov 14 at 8:00 AM) is in Pentecost, ", told[0])
+        self.assertIn("which has no picture. It will use the schedule's own. Add one in Settings", told[0])
+        self.assertIn("picture:s1:2027-11-14", notify.settings(self.store)["sent"])
+
+    def test_no_picture_alert_when_not_following_the_church_year_or_switched_off(self):
+        self.church()
+        self.store.schedules[0]["follow_church_year"] = False
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.church()
+        notify.settings(self.store)["events"]["pictures"] = False
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(self.told(), [])
+
+    def test_only_streams_within_fourteen_days_are_reported(self):
+        self.church()
+        notify.report_pictures(self.store, self.vault, datetime(2027, 10, 1, 9, 0))
+        keys = notify.settings(self.store)["sent"]
+        self.assertTrue(keys)
+        self.assertTrue(all(k.split(":")[2] <= "2027-10-15" for k in keys), keys)
+
+    def test_a_feast_falling_back_to_its_season_picture_is_not_reported(self):
+        self.church()
+        day = engine.church_day(self.store, datetime(2027, 11, 14, 10, 0))
+        item = engine.upcoming(self.store, SAT, limit=1)[0]
+        self.assertTrue(item["picture_why"].startswith("No "))
+        item_season = day["picture_season"]
+        self.store.settings["church_year"]["thumbnails"][item_season] = "x.png"
+        with unittest.mock.patch("pictures.exists", return_value=True):
+            self.assertFalse(engine.upcoming(self.store, SAT, limit=1)[0]["picture_why"].startswith("No "))
+            notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(self.told(), [])
+
+    def test_a_coming_season_without_a_banner_is_reported_once(self):
+        self.store.schedules[0]["enabled"] = False
+        self.church(banner_channels=["yt"], banners={}, banner_everyday="")
+        now = datetime(2027, 11, 20, 12, 0)   # Advent starts November 28
+        notify.report_pictures(self.store, self.vault, now)
+        notify.report_pictures(self.store, self.vault, now)
+        told = self.told()
+        self.assertEqual(len(told), 1)
+        self.assertIn("The Advent banner is missing", told[0])
+        self.assertIn("Advent starts November 28, 2027. Without a banner picture for it, the channel keeps its "
+                      "current banner.", told[0])
+        self.assertTrue(any(k.startswith("banner:advent:2027-11-28") for k in notify.settings(self.store)["sent"]))
+
+    def test_no_banner_alert_with_an_everyday_banner_or_banner_switch_off(self):
+        self.store.schedules[0]["enabled"] = False
+        now = datetime(2027, 11, 20, 12, 0)
+        with unittest.mock.patch("pictures.exists", return_value=True):
+            self.church(banner_channels=["yt"], banners={}, banner_everyday="e.png")
+            notify.report_pictures(self.store, self.vault, now)
+        self.church(banner_channels=[], banners={}, banner_everyday="")
+        notify.report_pictures(self.store, self.vault, now)
+        self.assertEqual(self.told(), [])
+
+    def test_an_alert_that_could_not_be_sent_is_tried_again(self):
+        self.church()
+        self.net.routes = [("discord.com", 500, {}), ("hooks.slack.com", 500, {}),
+                           ("api.pushover.net", 500, {})] + core.OK_ROUTES
+        notify.settings(self.store)["channels"]["email"]["on"] = False
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(notify.settings(self.store)["sent"], [])
 
     def test_no_secret_of_a_channel_is_in_the_settings_file(self):
         notify.send(self.store, self.vault, "T", "text")
