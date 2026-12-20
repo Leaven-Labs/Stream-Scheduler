@@ -97,6 +97,14 @@ def same_picture(recorded, path):
     return recorded == path or (now != path and os.path.basename(recorded) == now)
 
 
+def picture_file(recorded):
+    """The absolute path of the picture an entry recorded: a bare name is one of the app's own pictures, a
+    path is itself, "" is no picture."""
+    if not recorded:
+        return ""
+    return recorded if os.path.dirname(recorded) else pictures.path(recorded)
+
+
 def text_for(store, schedule, when):
     """(title, description, overridden) of the stream at `when`: the schedule's templates with the date
     filled in, unless the user typed other words for this one date."""
@@ -222,9 +230,9 @@ def create(store, vault, item, dest, now=None, update=False):
             options = youtube_options(schedule, dest, item.get("thumbnail", ""))
             exists = update and old.get("status") == "created" and youtube.broadcast(token, old["remote_id"])
             if exists:
-                note = youtube.update_broadcast(token, old["remote_id"], item["title"], item["description"],
+                done = youtube.update_broadcast(token, old["remote_id"], item["title"], item["description"],
                                                 start, options)
-                made = {"id": old["remote_id"], "url": old["url"], "note": note}
+                made = {"id": old["remote_id"], "url": old["url"], **done}
             else:
                 made = youtube.create_broadcast(token, item["title"], item["description"], start, options)
         elif dest["kind"] == "facebook":
@@ -244,6 +252,8 @@ def create(store, vault, item, dest, now=None, update=False):
         entry.update(status="created", remote_id=made["id"], url=made["url"], note=made["note"])
         if dest["kind"] == "youtube":
             entry["picture"] = picture_id(item.get("thumbnail", ""))
+            entry["picture_why"] = item.get("picture_why", "")
+            entry["picture_ok"] = made.get("picture_ok")
         for key in ("redo", "told"):
             entry.pop(key, None)
         if dest["kind"] == "youtube" and old.get("url") and old["url"] != made["url"]:
@@ -311,6 +321,8 @@ def refresh_pictures(store, vault, now=None):
                 except net.ApiError as exc:
                     raise net.ApiError(f"The thumbnail could not be set ({exc}).", exc.status, exc.reason) from None
                 entry["picture"] = picture_id(item["thumbnail"])
+                entry["picture_why"] = item.get("picture_why", "")
+                entry["picture_ok"] = True
                 if entry.pop("picture_tried", None):
                     entry["note"] = ""   # the note of the failed tries is out of date now
                 entry.pop("picture_slow", None)

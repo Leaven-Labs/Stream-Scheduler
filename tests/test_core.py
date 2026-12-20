@@ -468,6 +468,45 @@ class ChurchPictureTest(Base):
         self.assertEqual(engine.find(self.store, "s1", "2026-11-28", now=datetime(2026, 11, 20, 9))["title"],
                          stream["title"])
 
+    def test_created_entry_records_why_and_whether_youtube_took_the_picture(self):
+        self.store.settings["church_year"]["thumbnails"]["advent"] = self.advent
+        engine.run_due(self.store, self.vault, datetime(2026, 12, 12, 10))
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertEqual((entry["picture_why"], entry["picture_ok"]), ("Advent picture", True))
+
+    def test_a_refused_picture_is_recorded_and_the_stream_is_still_created(self):
+        self.store.settings["church_year"]["thumbnails"]["advent"] = self.advent
+        self.net.routes = [("thumbnails/set", 403, {"error": {"message": "no"}})] + OK_ROUTES
+        engine.run_due(self.store, self.vault, datetime(2026, 12, 12, 10))
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertEqual(entry["status"], "created")
+        self.assertIs(entry["picture_ok"], False)
+        self.assertEqual(entry["picture_why"], "Advent picture")
+
+    def test_no_picture_is_recorded_as_none(self):
+        engine.run_due(self.store, self.vault, datetime(2026, 12, 12, 10))
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertIsNone(entry["picture_ok"])
+        self.assertEqual(entry["picture_why"], "No Advent picture: YouTube's own picture")
+
+    def test_a_resend_updates_the_recorded_outcome(self):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        now = datetime(2026, 12, 12, 10)
+        self.net.routes = [("thumbnails/set", 403, {"error": {"message": "no"}})] + OK_ROUTES
+        engine.run_due(self.store, self.vault, now)
+        self.net.routes = OK_ROUTES
+        cy["advent"] = self.green
+        engine.run_due(self.store, self.vault, now + timedelta(minutes=5))
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        self.assertIs(entry["picture_ok"], True)
+        self.assertEqual(entry["picture"], self.green)
+
+    def test_picture_file_round_trips_a_name_and_a_path(self):
+        self.assertEqual(engine.picture_file(engine.picture_id(pictures.path(self.advent))), pictures.path(self.advent))
+        self.assertEqual(engine.picture_file(self.own), self.own)
+        self.assertEqual(engine.picture_file(""), "")
+
     def test_changed_picture_is_sent_again_old_entries_left_alone(self):
         cy = self.store.settings["church_year"]["thumbnails"]
         cy["advent"] = self.advent

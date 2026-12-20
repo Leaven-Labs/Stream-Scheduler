@@ -124,6 +124,22 @@ class PicturesTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(pictures.folder(), "..", "evil.png")))
         self.assertEqual(os.listdir(pictures.folder()), [])
 
+    def test_preview_jpeg_is_small_and_keeps_the_proportions(self):
+        from PySide6.QtGui import QImage
+        data = pictures.preview_jpeg(self.png(1280, 720))
+        self.assertTrue(data.startswith(b"\xff\xd8"))
+        image = QImage.fromData(data)
+        self.assertEqual((image.width(), image.height()), (320, 180))
+
+    def test_preview_jpeg_of_a_small_picture_is_not_enlarged(self):
+        from PySide6.QtGui import QImage
+        image = QImage.fromData(pictures.preview_jpeg(self.png(160, 90)))
+        self.assertEqual((image.width(), image.height()), (160, 90))
+
+    def test_preview_jpeg_of_a_missing_or_unreadable_file_is_none(self):
+        self.assertIsNone(pictures.preview_jpeg(os.path.join(self.src, "gone.png")))
+        self.assertIsNone(pictures.preview_jpeg(self.gif()))
+
 
 if __name__ == "__main__":
     unittest.main()

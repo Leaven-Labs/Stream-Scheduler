@@ -63,6 +63,27 @@ def problem(file, kind):
     return ""
 
 
+def preview_jpeg(path, width=320):
+    """A small JPEG copy of a picture, at most `width` pixels wide with its proportions kept; None when the
+    file is missing or cannot be read."""
+    try:
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt   # lazily, like problem()
+        from PySide6.QtGui import QImage
+        image = QImage(path)
+        if image.isNull():
+            return None
+        if image.width() > width:
+            image = image.scaledToWidth(width, Qt.SmoothTransformation)
+        data = QByteArray()
+        buffer = QBuffer(data)
+        buffer.open(QIODevice.WriteOnly)
+        ok = image.convertToFormat(QImage.Format_RGB32).save(buffer, "JPEG", 85)
+        buffer.close()
+        return bytes(data) if ok else None
+    except Exception:
+        return None
+
+
 def _slots(settings):
     """(slot id, file name) for every picture the church year settings use."""
     church = settings.get("church_year") or {}
