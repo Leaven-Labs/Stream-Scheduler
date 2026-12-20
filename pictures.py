@@ -68,16 +68,22 @@ def preview_jpeg(path, width=320):
     file is missing or cannot be read."""
     try:
         from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt   # lazily, like problem()
-        from PySide6.QtGui import QImage
+        from PySide6.QtGui import QImage, QPainter
         image = QImage(path)
         if image.isNull():
             return None
         if image.width() > width:
             image = image.scaledToWidth(width, Qt.SmoothTransformation)
+        flat = QImage(image.size(), QImage.Format_RGB32)   # transparent areas become white, not black
+        flat.fill(Qt.white)
+        painter = QPainter(flat)
+        painter.drawImage(0, 0, image)
+        painter.end()
+        image = flat
         data = QByteArray()
         buffer = QBuffer(data)
         buffer.open(QIODevice.WriteOnly)
-        ok = image.convertToFormat(QImage.Format_RGB32).save(buffer, "JPEG", 85)
+        ok = image.save(buffer, "JPEG", 85)
         buffer.close()
         return bytes(data) if ok else None
     except Exception:

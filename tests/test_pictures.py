@@ -136,6 +136,15 @@ class PicturesTest(unittest.TestCase):
         image = QImage.fromData(pictures.preview_jpeg(self.png(160, 90)))
         self.assertEqual((image.width(), image.height()), (160, 90))
 
+    def test_preview_jpeg_paints_transparent_areas_white(self):
+        from PySide6.QtGui import QImage
+        path = os.path.join(self.src, "clear.png")
+        image = QImage(40, 40, QImage.Format_ARGB32)
+        image.fill(0)   # fully transparent
+        self.assertTrue(image.save(path))
+        corner = QImage.fromData(pictures.preview_jpeg(path)).pixelColor(0, 0)
+        self.assertTrue(min(corner.red(), corner.green(), corner.blue()) > 240)
+
     def test_preview_jpeg_of_a_missing_or_unreadable_file_is_none(self):
         self.assertIsNone(pictures.preview_jpeg(os.path.join(self.src, "gone.png")))
         self.assertIsNone(pictures.preview_jpeg(self.gif()))

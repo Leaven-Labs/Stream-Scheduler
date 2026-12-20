@@ -12,9 +12,12 @@ The channels' secrets (webhook addresses, the mail password, Pushover's keys) ar
 under the id "notify"; what is not secret is in config.json under "notify". A message that cannot be
 sent never stops the scheduling: the reason is kept and shown on the Alerts page.
 """
+import html
+import json
 import smtplib
 from datetime import datetime, timedelta
 from email.message import EmailMessage
+from email.utils import make_msgid
 
 import churchyear
 import engine
@@ -53,11 +56,34 @@ def active(store):
 
 # ---- the channels ------------------------------------------------------------------------------
 
-def _webhook(url, body, name):
+THUMBNAIL = "thumbnail.jpg"
+
+
+def _with_image(image, attempt):
+    """attempt(image) and, when the service refuses the upload (status 400 or more), attempt(None): the plain
+    message matters more than its picture."""
+    if image:
+        try:
+            return attempt(image)
+        except net.ApiError as exc:
+            if exc.status < 400:
+                raise
+    return attempt(None)
+
+
+def _webhook(url, body, name, image=None):
     if not url.strip().lower().startswith("https://"):
         raise net.ApiError(f"The {name} address must start with https://")
+
+    def post(picture):
+        if picture and name == "Discord":
+            embed = {**body, "embeds": [{"image": {"url": f"attachment://{THUMBNAIL}"}}]}
+            net.request("POST", url.strip(), form={"payload_json": json.dumps(embed)},
+                        files=[("files[0]", THUMBNAIL, picture, "image/jpeg")])
+        else:
+            net.request("POST", url.strip(), body=body)
     try:
-        net.request("POST", url.strip(), body=body)
+        _with_image(image, post)
     except net.ApiError as exc:
         if exc.status in (401, 403, 404):
             raise net.ApiError(f"{name} no longer accepts this webhook address (deleted?). Set it up again. "
@@ -86,11 +112,12 @@ def deliver_mail(config, password, message):
         raise net.ApiError(f"The email could not be sent ({exc}).") from None
 
 
-def send_one(channel, config, vault, title, text, url="", urgent=False):
-    """Send one message on one channel. Raises ApiError or VaultError."""
+def send_one(channel, config, vault, title, text, url="", urgent=False, image=None):
+    """Send one message on one channel, with a small JPEG where the channel can show one (Discord, Pushover,
+    email; Slack's webhook cannot). Raises ApiError or VaultError."""
     body = text + (f"\n{url}" if url else "")
     if channel == "discord":
-        _webhook(vault.get(NOTIFY, "discord_url"), {"content": f"**{title}**\n{body}"[:1900]}, "Discord")
+        _webhook(vault.get(NOTIFY, "discord_url"), {"content": f"**{title}**\n{body}"[:1900]}, "Discord", image)
     elif channel == "slack":
         _webhook(vault.get(NOTIFY, "slack_url"), {"text": f"*{title}*\n{body}"}, "Slack")
     elif channel == "pushover":
@@ -99,7 +126,9 @@ def send_one(channel, config, vault, title, text, url="", urgent=False):
         if url:
             form.update(url=url, url_title="Open")
         try:
-            net.request("POST", "https://api.pushover.net/1/messages.json", form=form)
+            _with_image(image, lambda picture: net.request(
+                "POST", "https://api.pushover.net/1/messages.json", form=form,
+                files=[("attachment", THUMBNAIL, picture, "image/jpeg")] if picture else None))
         except net.ApiError as exc:
             if exc.status and exc.status < 500:
                 raise net.ApiError(f"Pushover refused the message: {exc} Check the API token and the user key.",
@@ -110,18 +139,24 @@ def send_one(channel, config, vault, title, text, url="", urgent=False):
         message["Subject"] = title
         message["From"] = config.get("sender") or config.get("user", "")
         message["To"] = config["to"]
-        message.set_content(body + f"\n\n--\nSent by {paths.APP_NAME} on your computer.")
+        plain = body + f"\n\n--\nSent by {paths.APP_NAME} on your computer."
+        message.set_content(plain)
+        if image:
+            cid = make_msgid()
+            message.add_alternative(f'<p>{html.escape(plain).replace(chr(10), "<br>")}</p>'
+                                    f'<p><img src="cid:{cid[1:-1]}" alt="Thumbnail"></p>', subtype="html")
+            message.get_payload()[1].add_related(image, "image", "jpeg", cid=cid)
         deliver_mail(config, vault.get(NOTIFY, "email_password") if config.get("user") else "", message)
     else:
         raise net.ApiError(f"Unknown channel: {channel}")
 
 
-def send(store, vault, title, text, url="", urgent=False):
+def send(store, vault, title, text, url="", urgent=False, image=None):
     """Send a message on every channel that is on. Returns how many took it; failures are remembered."""
     cfg, done, errors = settings(store), 0, []
     for channel in active(store):
         try:
-            send_one(channel, cfg["channels"][channel], vault, title, text, url, urgent)
+            send_one(channel, cfg["channels"][channel], vault, title, text, url, urgent, image)
             done += 1
         except (net.ApiError, vault_module.VaultError) as exc:
             errors.append(f"{CHANNELS[channel]}: {exc}")
@@ -158,6 +193,28 @@ def _line(store, e):
     return f"{e['title']} ({titles.short_day(when, store.settings.get('clock', '12'))}, {e['destination_name']})"
 
 
+def picture_line(entry):
+    """What the "Stream scheduled" alert says about the stream's picture; "" for an entry made before the
+    app recorded it."""
+    if "picture_why" not in entry or "picture_ok" not in entry:
+        return ""
+    ok = entry["picture_ok"]
+    if ok is None:
+        return "Picture: YouTube's own picture"
+    if ok:
+        return f"Picture: {entry['picture_why']} \u2713 set on YouTube"
+    note = entry.get("note", "")
+    at = note.find("The thumbnail could not be")   # the thumbnail's note comes last
+    reason = note[at:].strip() if at >= 0 else ""
+    return f"Picture: {entry['picture_why']} \u2717 YouTube refused it: {reason[:200] or 'unknown reason'}"
+
+
+def _thumbnail(entry):
+    """A small JPEG of the picture the entry recorded; None when there is none or its file is gone."""
+    path = engine.picture_file(entry.get("picture", ""))
+    return pictures.preview_jpeg(path) if path else None
+
+
 def report_entries(store, vault, entries):
     """Tell about streams that failed (once each) and, when asked, about streams that were created."""
     cfg = settings(store)
@@ -179,7 +236,9 @@ def report_entries(store, vault, entries):
     made = [e for e in entries if e["status"] == "created" and e["kind"] == "youtube"]   # not the banner
     if made and cfg["events"]["created"] and active(store):
         for e in made:
-            send(store, vault, "Stream scheduled", _line(store, e), e.get("url", ""))
+            line = picture_line(e)
+            send(store, vault, "Stream scheduled", _line(store, e) + (f"\n{line}" if line else ""), e.get("url", ""),
+                 image=_thumbnail(e))
 
 
 def report_missed(store, vault, now):
