@@ -434,6 +434,20 @@ class ChurchPictureTest(Base):
         self.assertEqual(got["path"], "")
         self.assertTrue(got["why"].endswith("(the Advent picture is missing)"))
 
+    def test_missing_feast_picture_covered_by_season_keeps_the_note(self):
+        self.store.settings["church_year"]["thumbnails"].update(christmas=self.advent, christmas_eve="0" * 64 + ".png")
+        got = engine.picture_for(self.store, self.store.schedules[0], datetime(2026, 12, 24, 18))
+        self.assertEqual(got["path"], pictures.path(self.advent))
+        self.assertEqual(got["why"], "Christmas picture (the Christmas Eve picture is missing)")
+        self.assertFalse(got["why"].startswith("No "))
+
+    def test_upcoming_church_day_ignores_the_follow_switch(self):
+        s = self.store.schedules[0]; s["follow_church_year"] = False
+        item = engine.find(self.store, "s1", "2026-12-13", now=datetime(2026, 12, 10, 9))
+        self.assertEqual(item["church"]["name"], "Third Sunday in Advent")
+        self.store.settings["church_year"]["tradition"] = ""
+        self.assertIsNone(engine.find(self.store, "s1", "2026-12-13", now=datetime(2026, 12, 10, 9))["church"])
+
     def test_time_change_crosses_the_evening_line(self):
         s = self.store.schedules[0]; s["weekdays"] = [5]          # Saturdays
         s["overrides"]["2026-11-28"] = {"time": "17:00"}

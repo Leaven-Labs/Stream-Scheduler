@@ -1,6 +1,7 @@
 import os
 import shutil
 import tempfile
+from datetime import datetime
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -317,3 +318,25 @@ class ChurchDialogsTest(ChurchUiTest):
         dialog = dialogs.OverrideDialog(None, self.store, self.item(schedule))
         dialog.save()
         self.assertIs(dialog.result.get("church_year"), False)
+
+
+class ChurchTagTest(ChurchUiTest):
+    def item(self, follow=True, thumbnails=None, tradition="lutheran3"):
+        import mainwindow
+        self.store.settings["church_year"] = {"tradition": tradition, "thumbnails": thumbnails or {}}
+        self.store.schedules[:] = [{"id": "s1", "name": "Sunday Service", "enabled": True, "weekdays": [6],
+                                    "time": "08:00", "lead_days": 1, "create_time": "09:00", "title": "T",
+                                    "description": "", "date_format": "long", "destinations": [],
+                                    "overrides": {}, "follow_church_year": follow}]
+        schedule = self.store.schedules[0]
+        found = engine.find(self.store, schedule["id"], "2026-12-13", now=datetime(2026, 12, 10, 9))
+        return mainwindow, found
+
+    def test_tag_texts(self):
+        mw, found = self.item(tradition="")
+        self.assertEqual(mw.church_tag(found), "")
+        slot = pictures.add(self.png(32, 18))
+        mw, found = self.item(thumbnails={"advent": slot})
+        self.assertEqual(mw.church_tag(found), "Third Sunday in Advent  ·  Advent picture")
+        mw, found = self.item(follow=False, thumbnails={"advent": slot})
+        self.assertEqual(mw.church_tag(found), "Third Sunday in Advent")

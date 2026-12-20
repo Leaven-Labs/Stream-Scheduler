@@ -35,6 +35,18 @@ DONE_WORDS = {"youtube": "Scheduled", "webhook": "Sent"}   # the others: "Update
 short_day = titles.short_day
 
 
+def church_tag(item):
+    """The day in the church year of a coming stream, for its chip on Upcoming: the day's name (else its
+    season's), and, when the stream follows the church year, which picture it gets. "" with no tradition."""
+    day = item["church"]
+    if not day:
+        return ""
+    tag = day["name"] or day["season_name"]
+    if engine.follows_church_year(item["schedule"], item["date"]):
+        tag += "  ·  " + item["picture_why"]
+    return tag
+
+
 class Page(QWidget):
     """A page: a title, a line under it, buttons at the right, and a scrolling column of cards."""
 
@@ -177,6 +189,10 @@ class UpcomingPage(Page):
                                f"  ·  {state}{edited}", "sub", wrap=True))
         chips = QHBoxLayout()
         chips.setSpacing(6)
+        tag = church_tag(item)
+        if tag:
+            why = item["picture_why"]
+            chips.addWidget(ui.chip(tag, "warn" if "missing" in why or why.startswith("No ") else "", why))
         for dest, entry in item["targets"]:
             name = KIND_NAMES[dest["kind"]]
             if skipped:

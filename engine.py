@@ -73,7 +73,8 @@ def picture_for(store, schedule, when):
         if not slot or not slots.get(slot):
             continue
         if pictures.exists(slots[slot]):
-            return {"path": pictures.path(slots[slot]), "why": f"{name} picture", "day": day}
+            why = f"{name} picture" + (f" (the {missing} picture is missing)" if missing else "")
+            return {"path": pictures.path(slots[slot]), "why": why, "day": day}
         missing = missing or name
     why = f"No {day['season_name']} picture: " + ("the schedule's own" if own else "YouTube's own picture")
     if missing:
@@ -125,7 +126,7 @@ def upcoming(store, now=None, limit=12):
             targets.sort(key=lambda t: t[0]["kind"] != "youtube")  # YouTube first: a website shows its link
             items.append({"schedule": schedule, "when": when, "date": key, "title": title,
                           "description": description, "overridden": overridden,
-                          "thumbnail": picture["path"], "picture_why": picture["why"], "church": picture["day"],
+                          "thumbnail": picture["path"], "picture_why": picture["why"], "church": church_day(store, when),
                           "skipped": bool(schedule.get("overrides", {}).get(key, {}).get("skip")),
                           "create_at": recurrence.create_at(schedule, when), "targets": targets})
     items.sort(key=lambda item: item["when"])
