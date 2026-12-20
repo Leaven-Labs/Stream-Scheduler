@@ -12,6 +12,7 @@ import threading
 from datetime import datetime
 
 import paths
+import pictures
 
 DEFAULT_SETTINGS = {"theme": "auto", "clock": "12", "tray": True, "autostart": False, "update_check": True, "motion": True,
                     "church_year": {"tradition": "", "orthodox_calendar": "new", "thumbnails": {}, "banners": {},
@@ -60,11 +61,13 @@ class Store:
         with self.lock:
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump({"backup_of": paths.APP_NAME, "app_version": paths.VERSION,
-                           "made": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), "data": self.data},
+                           "made": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), "data": self.data,
+                           "pictures": pictures.pack(self.data["settings"])},
                           fh, indent=2, ensure_ascii=False)
 
     def restore(self, path):
-        """Replace everything with a backup file's content. Raises ValueError for a file that is not one."""
+        """Replace everything with a backup file's content. Raises ValueError for a file that is not one.
+        Returns the slot ids whose picture is missing from the backup."""
         with open(path, encoding="utf-8") as fh:
             try:
                 saved = json.load(fh)
@@ -73,8 +76,11 @@ class Store:
         if not isinstance(saved, dict) or saved.get("backup_of") != paths.APP_NAME:
             raise ValueError("This file is not a Stream Scheduler backup.")
         with self.lock:
-            self.data = self._whole(saved.get("data"), "The backup")
+            data = self._whole(saved.get("data"), "The backup")
+            pictures.unpack(saved.get("pictures") or {})
+            self.data = data
             self.save()
+            return pictures.missing(self.data["settings"])
 
     def save(self):
         """Write to a new file, then swap it in: a crash never leaves half a file."""
