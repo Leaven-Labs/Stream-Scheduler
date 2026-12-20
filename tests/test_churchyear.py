@@ -198,6 +198,45 @@ class ChurchYearTests(unittest.TestCase):
                     when = datetime(2026, 1, 1, 10) + timedelta(days=offset)
                     self.assertIsNotNone(churchyear.day(t, when, calendar), f"{t} {calendar} {when:%Y-%m-%d}")
 
+    def test_catholic_published_dates(self):
+        d = lambda y, m, dd: churchyear.day("catholic", datetime(y, m, dd, 9))
+        self.assertEqual(d(2026, 6, 14)["name"], "Eleventh Sunday in Ordinary Time")
+        self.assertEqual(d(2028, 6, 25)["name"], "Twelfth Sunday in Ordinary Time")
+        self.assertEqual(d(2026, 11, 22)["feast"], "christ_the_king")
+        self.assertEqual(d(2028, 11, 26)["feast"], "christ_the_king")
+        self.assertEqual(d(2026, 2, 18)["feast"], "ash_wednesday")
+        self.assertEqual(d(2028, 3, 1)["feast"], "ash_wednesday")
+        self.assertEqual(d(2028, 1, 2)["feast"], "epiphany_day")
+        self.assertEqual(d(2028, 1, 9)["feast"], "baptism")
+        self.assertEqual(d(2035, 3, 25)["feast"], "easter_day")         # early Easter
+        self.assertEqual(d(2035, 2, 7)["feast"], "ash_wednesday")
+        self.assertEqual(d(2038, 4, 25)["feast"], "easter_day")         # late Easter
+        self.assertEqual(d(2038, 3, 10)["feast"], "ash_wednesday")
+
+    def test_catholic_ascension_on_sunday(self):
+        d = lambda y, m, dd: churchyear.day("catholic", datetime(y, m, dd, 9))
+        self.assertEqual(d(2027, 5, 9)["feast"], "ascension")
+        self.assertIsNone(d(2027, 5, 6)["feast"])
+
+    def test_orthodox_published_dates(self):
+        d = lambda y, m, dd, cal="new": churchyear.day("orthodox", datetime(y, m, dd, 9), cal)
+        for y, m, dd in ((2026, 4, 12), (2028, 4, 16), (2035, 4, 29), (2038, 4, 25)):
+            self.assertEqual(d(y, m, dd)["feast"], "easter_day")
+        self.assertEqual(d(2026, 2, 23)["season"], "great_lent")        # Clean Monday
+        self.assertEqual(d(2026, 2, 22)["season"], "theophany")
+        self.assertEqual(d(2028, 2, 28)["season"], "great_lent")
+        self.assertEqual(d(2028, 2, 27)["season"], "theophany")
+        self.assertEqual(d(2028, 1, 7, "old")["feast"], "christmas_day")
+        self.assertEqual(d(2028, 1, 19, "old")["feast"], "epiphany_day")
+
+    def test_one_year_early_and_late_easter(self):
+        d = lambda y, m, dd: churchyear.day("lutheran1", datetime(y, m, dd, 9))
+        self.assertEqual(d(2035, 1, 21)["feast"], "septuagesima")       # Easter Mar 25 - 63
+        self.assertEqual(d(2035, 2, 6)["season"], "pre_lent")           # the day before Ash Wednesday
+        self.assertEqual(d(2038, 2, 21)["feast"], "septuagesima")       # Easter Apr 25 - 63
+        self.assertEqual(d(2038, 3, 9)["season"], "pre_lent")
+        self.assertEqual(d(2038, 3, 10)["feast"], "ash_wednesday")
+
     def test_unknown_tradition(self):
         self.assertIsNone(churchyear.day("", datetime(2027, 1, 1, 9)))
         self.assertEqual(churchyear.slots(""), [])

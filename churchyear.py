@@ -181,8 +181,8 @@ class _Catholic(_Lutheran3):
         ("easter", "Easter", [("easter_day", "Easter Sunday"), ("ascension", "Ascension of the Lord"),
                               ("pentecost_day", "Pentecost Sunday")]),
     ]
-    MOVING = {k: v for k, v in _Lutheran3.MOVING.items() if v not in ("transfiguration", "pentecost_day")}
-    MOVING[49] = "pentecost_day"
+    MOVING = {k: v for k, v in _Lutheran3.MOVING.items() if v not in ("transfiguration", "ascension")}
+    MOVING[42] = "ascension"   # US: the Seventh Sunday of Easter, like the Epiphany rule
 
     @staticmethod
     def epiphany(year):
