@@ -355,9 +355,27 @@ class NotifyTest(core.Base):
         self.assertEqual(self.told(), told)
         self.assertIn("A season has no picture yet", told[0])
         self.assertIn("Sunday Service - November 14, 2027 (Sun, Nov 14 at 8:00 AM) is in Pentecost, ", told[0])
-        self.assertIn("which has no picture. It will use the schedule's own. Add one in Settings", told[0])
+        self.assertIn("which has no picture. It will use YouTube's own picture. Add one in Settings", told[0])
         self.assertEqual([k for k in notify.settings(self.store)["sent"] if k.startswith("picture:")],
                          ["picture:pentecost:2027-05-16"])
+
+    def test_the_alert_says_youtubes_own_picture_when_the_schedule_has_none(self):
+        self.church()
+        self.store.schedules[0]["thumbnail"] = ""
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertIn("It will use YouTube's own picture. Add one in Settings", self.told()[0])
+
+    def test_the_alert_says_the_schedules_own_picture_when_it_has_one(self):
+        self.church()
+        self.store.schedules[0]["thumbnail"] = "own.png"
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertIn("It will use the schedule's own. Add one in Settings", self.told()[0])
+
+    def test_no_banner_alert_for_a_channel_that_no_longer_exists(self):
+        self.store.schedules[0]["enabled"] = False
+        self.church(banner_channels=["gone"], banners={}, banner_everyday="")
+        notify.report_pictures(self.store, self.vault, datetime(2027, 11, 20, 12, 0))
+        self.assertEqual(self.told(), [])
 
     def test_two_schedules_on_the_same_day_give_one_alert(self):
         self.church()

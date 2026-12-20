@@ -166,8 +166,8 @@ def report_entries(store, vault, entries):
     banners = [e for e in entries if e["status"] == "failed" and not e.get("told") and e["kind"] == "banner"]
     if banners and cfg["events"]["failed"] and active(store):
         text = "\n".join(f"{_line(store, e)}: {e['note']}" for e in banners)
-        if send(store, vault, "The channel banner could not be changed", text + "\nThe app tries again every "
-                "15 minutes.", urgent=True):
+        if send(store, vault, "The channel banner could not be changed", text + "\nThe app tries again later.",
+                urgent=True):
             for e in banners:
                 e["told"] = True
     if failed and cfg["events"]["failed"] and active(store):
@@ -233,10 +233,12 @@ def report_pictures(store, vault, now):
         if key not in cfg["sent"] and send(
                 store, vault, "A season has no picture yet",
                 f"{item['title']} ({titles.short_day(item['when'], clock)}) is in {item['church']['season_name']}, "
-                "which has no picture. It will use the schedule's own. Add one in Settings \u2192 Church year."):
+                "which has no picture. It will use "
+                + ("the schedule's own" if item["schedule"].get("thumbnail") else "YouTube's own picture")
+                + ". Add one in Settings \u2192 Church year."):
             _once(cfg, key)
     church = store.settings.get("church_year") or {}
-    if not (church.get("tradition") and church.get("banner_channels")):
+    if not (church.get("tradition") and any(store.destination(i) for i in church.get("banner_channels") or [])):
         return
     today = now.date()
     for season_id, name, first, _ in churchyear.seasons(church["tradition"], today, today + PICTURES_AHEAD,

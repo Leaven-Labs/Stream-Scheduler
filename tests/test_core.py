@@ -1,6 +1,7 @@
 """Tests of everything but the windows. Run: python -m unittest discover tests"""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -458,6 +459,15 @@ class ChurchPictureTest(Base):
         self.assertEqual(engine.preview(self.store, s, 1, datetime(2026, 11, 27, 9))[0]["picture"],
                          pictures.path(self.advent))
 
+    def test_preview_title_uses_the_moved_time(self):
+        s = self.store.schedules[0]; s["weekdays"] = [5]
+        s["title"] = "Service {season}"
+        s["overrides"]["2026-11-28"] = {"time": "17:00"}   # Saturday evening: Advent 1 after the move
+        stream = engine.preview(self.store, s, 1, datetime(2026, 11, 27, 9))[0]
+        self.assertEqual(stream["title"], "Service Advent")
+        self.assertEqual(engine.find(self.store, "s1", "2026-11-28", now=datetime(2026, 11, 20, 9))["title"],
+                         stream["title"])
+
     def test_changed_picture_is_sent_again_old_entries_left_alone(self):
         cy = self.store.settings["church_year"]["thumbnails"]
         cy["advent"] = self.advent
@@ -465,7 +475,7 @@ class ChurchPictureTest(Base):
         engine.run_due(self.store, self.vault, now)
         entry = self.store.entry("s1", "2026-12-13", "yt")
         self.assertEqual(entry["status"], "created")
-        self.assertEqual(entry["picture"], pictures.path(self.advent))
+        self.assertEqual(entry["picture"], self.advent)
         sets = lambda: [c for c in self.net.calls if "thumbnails/set" in c["url"]]
         before = len(sets())
         engine.run_due(self.store, self.vault, now)
@@ -474,7 +484,7 @@ class ChurchPictureTest(Base):
         done = engine.run_due(self.store, self.vault, now)
         self.assertEqual(len(sets()), before + 1)
         self.assertEqual(done, [])                  # no "Stream scheduled" alert for it
-        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], pictures.path(self.green))
+        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], self.green)
         engine.run_due(self.store, self.vault, now)
         self.assertEqual(len(sets()), before + 1)
         cy["advent"] = self.advent                  # an entry made before this feature
@@ -488,20 +498,64 @@ class ChurchPictureTest(Base):
         now = datetime(2026, 12, 12, 10)
         engine.run_due(self.store, self.vault, now)
         cy["advent"] = self.green
-        self.net.routes = [("thumbnails/set", 403, {"error": {"message": "nope"}})] + OK_ROUTES
+        self.net.routes = [("thumbnails/set", 500, {"error": {"message": "nope"}})] + OK_ROUTES
         sets = lambda: [c for c in self.net.calls if "thumbnails/set" in c["url"]]
         before = len(sets())
         engine.run_due(self.store, self.vault, now)
         self.assertEqual(len(sets()), before + 1)
         entry = self.store.entry("s1", "2026-12-13", "yt")
-        self.assertEqual(entry["picture"], pictures.path(self.advent))
+        self.assertEqual(entry["picture"], self.advent)
         self.assertIn("thumbnail could not be set", entry["note"])
         self.net.routes = OK_ROUTES
         engine.run_due(self.store, self.vault, now + timedelta(minutes=5))
         self.assertEqual(len(sets()), before + 1)     # waits RETRY_AFTER
         engine.run_due(self.store, self.vault, now + timedelta(minutes=16))
         self.assertNotIn("picture_tried", self.store.entry("s1", "2026-12-13", "yt"))
-        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], pictures.path(self.green))
+        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], self.green)
+        self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["note"], "")   # the failed try's note is gone
+
+    def _resend_after(self, status, later):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        self.store.schedules[0]["overrides"]["2026-12-13"] = {"time": "20:00"}   # still ahead a day later
+        now = datetime(2026, 12, 12, 10)
+        engine.run_due(self.store, self.vault, now)
+        cy["advent"] = self.green
+        self.net.routes = [("thumbnails/set", status, {"error": {"message": "nope"}})] + OK_ROUTES
+        sets = lambda: len([c for c in self.net.calls if "thumbnails/set" in c["url"]])
+        engine.run_due(self.store, self.vault, now)
+        first = sets()
+        engine.run_due(self.store, self.vault, now + later)
+        return sets() - first
+
+    def test_a_refused_resend_is_not_retried_after_a_quarter_hour(self):
+        self.assertEqual(self._resend_after(403, timedelta(minutes=16)), 0)
+
+    def test_a_refused_resend_is_retried_after_a_day(self):
+        self.assertEqual(self._resend_after(403, timedelta(hours=24, minutes=1)), 1)
+
+    def test_another_failed_resend_is_retried_after_a_quarter_hour(self):
+        self.assertEqual(self._resend_after(500, timedelta(minutes=16)), 1)
+
+    def test_the_same_picture_in_another_data_folder_is_not_sent_again(self):
+        cy = self.store.settings["church_year"]["thumbnails"]
+        cy["advent"] = self.advent
+        now = datetime(2026, 12, 12, 10)
+        engine.run_due(self.store, self.vault, now)
+        entry = self.store.entry("s1", "2026-12-13", "yt")
+        sets = lambda: len([c for c in self.net.calls if "thumbnails/set" in c["url"]])
+        before = sets()
+        other = os.path.join(self.dir.name, "elsewhere")
+        os.makedirs(os.path.join(other, "pictures"))
+        shutil.copy(pictures.path(self.advent), os.path.join(other, "pictures", self.advent))
+        old = os.environ["STREAM_SCHEDULER_DATA_DIR"]
+        os.environ["STREAM_SCHEDULER_DATA_DIR"] = other
+        self.addCleanup(os.environ.__setitem__, "STREAM_SCHEDULER_DATA_DIR", old)
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(sets(), before)
+        entry["picture"] = os.path.join(old, "pictures", self.advent)   # an entry from before: the old full path
+        engine.run_due(self.store, self.vault, now)
+        self.assertEqual(sets(), before)
 
 
 class BannerTest(Base):
@@ -614,6 +668,23 @@ class BannerTest(Base):
         self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 25)), [])
         self.assertEqual(len(engine.banner_due(self.store, self.vault, datetime(2026, 11, 30, 0, 6))), 1)
 
+    def test_outside_every_season_the_everyday_banner_is_used(self):
+        self.store.settings["church_year"]["tradition"] = "none"
+        made = engine.banner_due(self.store, self.vault, datetime(2027, 2, 15, 9))
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2027, 2, 16, 9)), [])   # once
+        self.store.settings["church_year"]["banner_everyday"] = ""
+        self.store.destination("yt").pop("banner_last")
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2027, 2, 17, 9)), [])   # nothing to put
+
+    def test_a_channel_whose_branding_has_a_null_image(self):
+        self.net.routes = [("GET channels", 200, {"items": [{"id": "UC1", "brandingSettings": {"image": None}}]})] \
+            + self.net.routes
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(self.store.destination("yt")["banner_original"], "")
+
     def test_a_refusal_waits_a_day_but_other_errors_a_quarter_hour(self):
         self.net.routes = [("channelBanners/insert", 403, {"error": {"message": "No."}})] + self.net.routes
         engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
@@ -659,6 +730,8 @@ class BannerTest(Base):
         notify.report_entries(self.store, self.vault, made)
         self.assertEqual([t for t, _ in sent], ["The channel banner could not be changed"])
         self.assertIn("Not verified.", sent[0][1])
+        self.assertNotIn("15 minutes", sent[0][1])
+        self.assertIn("tries again later", sent[0][1])
         self.assertIn("Our channel", sent[0][1])
         again = engine.banner_due(self.store, self.vault, datetime(2026, 11, 30, 0, 30))   # tried again, same refusal
         self.assertEqual(again[0]["attempts"], 2)

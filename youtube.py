@@ -222,6 +222,18 @@ def thumbnail_problem(path):
     return ""
 
 
+def set_thumbnail(token, video_id, path):
+    """Send a picture as a video's thumbnail. Raises net.ApiError (with YouTube's status) when the picture
+    is unusable or YouTube refuses it, OSError when the file cannot be read."""
+    problem = thumbnail_problem(path)
+    if problem:
+        raise net.ApiError(problem)
+    with open(path, "rb") as fh:
+        data = fh.read()
+    net.request("POST", f"{UPLOAD}/thumbnails/set", {"videoId": video_id, "uploadType": "media"},
+                token=token, timeout=90, raw=(data, THUMBNAIL_TYPES[os.path.splitext(path)[1].lower()]))
+
+
 def dress(token, video_id, title, description, options):
     """What a broadcast gets after it exists: its category and its thumbnail. Returns notes about what
     could not be done; neither stops the stream from being scheduled."""
@@ -235,15 +247,8 @@ def dress(token, video_id, title, description, options):
             notes.append(f"The category could not be set ({exc}).")
     path = options.get("thumbnail")
     if path:
-        problem = thumbnail_problem(path)
         try:
-            if problem:
-                raise net.ApiError(problem)
-            with open(path, "rb") as fh:
-                data = fh.read()
-            net.request("POST", f"{UPLOAD}/thumbnails/set", {"videoId": video_id, "uploadType": "media"},
-                        token=token, timeout=90,
-                        raw=(data, THUMBNAIL_TYPES[os.path.splitext(path)[1].lower()]))
+            set_thumbnail(token, video_id, path)
         except OSError as exc:
             notes.append(f"The thumbnail could not be read ({exc}).")
         except net.ApiError as exc:
@@ -271,14 +276,17 @@ def current_banner(token):
                         token=token).get("items")
     if not items:
         raise net.ApiError("YouTube did not find the channel.")
-    return items[0]["id"], items[0].get("brandingSettings") or {}
+    branding = items[0].get("brandingSettings") or {}
+    branding["image"] = branding.get("image") or {}   # YouTube may send "image": null
+    return items[0]["id"], branding
 
 
 def point_banner(token, url):
     """Make the channel show the banner at `url`. The channel's other branding (description, keywords)
     is sent back as it was, because YouTube replaces the whole of it."""
     channel_id, branding = current_banner(token)
-    branding.setdefault("image", {})["bannerExternalUrl"] = url
+    branding["image"] = branding.get("image") or {}
+    branding["image"]["bannerExternalUrl"] = url
     net.request("PUT", f"{API}/channels", {"part": "brandingSettings"}, token=token,
                 body={"id": channel_id, "brandingSettings": branding})
 
