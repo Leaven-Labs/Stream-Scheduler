@@ -1139,6 +1139,10 @@ class MainWindow(QMainWindow):
         for a newer version. Runs off the window's thread."""
         entries = fn(self.store, self.vault)
         try:
+            entries = entries + engine.banner_due(self.store, self.vault)
+        except Exception as exc:   # never in the way of the scheduling
+            notify.settings(self.store)["last_error"] = f"Unexpected error: {type(exc).__name__}: {exc}"
+        try:
             engine.open_obs(self.store, self.vault)   # before the checks, which then find it open
         except Exception:   # never in the way of the scheduling
             pass
@@ -1181,8 +1185,9 @@ class MainWindow(QMainWindow):
             self.told_version = new["version"]
             self.tray.showMessage("A new version is available", f"Stream Scheduler {new['version']}. Open the app "
                                                                 "for the link.", QSystemTrayIcon.Information)
-        made = [e for e in entries if e["status"] == "created"]
-        failed = [e for e in entries if e["status"] == "failed" and not e.get("waiting")]
+        streams = [e for e in entries if e["kind"] != "banner"]   # the banner has its own words (notify.py)
+        made = [e for e in streams if e["status"] == "created"]
+        failed = [e for e in streams if e["status"] == "failed" and not e.get("waiting")]
         if self.tray and (made or failed or error):
             if failed or error:
                 first = failed[0] if failed else None

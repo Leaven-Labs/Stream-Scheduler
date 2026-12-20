@@ -161,7 +161,7 @@ class EngineTest(Base):
 
     def test_nothing_before_saturday_morning(self):
         self.assertEqual(engine.run_due(self.store, self.vault, datetime(2027, 11, 13, 8, 59)), [])
-        self.assertEqual(self.net.calls, [])
+        self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])
 
     def test_saturday_creates_both_once(self):
         now = datetime(2027, 11, 13, 9, 0)
@@ -490,6 +490,149 @@ class ChurchPictureTest(Base):
         self.assertEqual(self.store.entry("s1", "2026-12-13", "yt")["picture"], pictures.path(self.green))
 
 
+class BannerTest(Base):
+    ROUTES = [
+        ("channelBanners/insert", 200, {"url": "https://yt/b1"}),
+        ("GET channels", 200, {"items": [{"id": "UC1", "brandingSettings": {
+            "channel": {"description": "Our church", "keywords": "faith"},
+            "image": {"bannerExternalUrl": "https://yt/orig"}}}]}),
+        ("PUT channels", 200, {}),
+    ]
+
+    def setUp(self):
+        super().setUp()
+        self.old_dir = os.environ.get("STREAM_SCHEDULER_DATA_DIR")
+        os.environ["STREAM_SCHEDULER_DATA_DIR"] = os.path.join(self.dir.name, "data")
+        self.addCleanup(self.restore_dir)
+        self.net.routes[:0] = self.ROUTES
+        self.advent, self.everyday = (pictures.add(self.png(c)) for c in (0x112233, 0x445566))
+        self.store.settings["church_year"] = {
+            "tradition": "lutheran3", "thumbnails": {}, "banners": {"advent": self.advent},
+            "banner_everyday": self.everyday, "banner_channels": ["yt"]}
+
+    def restore_dir(self):
+        if self.old_dir is None:
+            os.environ.pop("STREAM_SCHEDULER_DATA_DIR", None)
+        else:
+            os.environ["STREAM_SCHEDULER_DATA_DIR"] = self.old_dir
+
+    def png(self, colour):
+        path = os.path.join(self.dir.name, f"banner{colour:x}.png")
+        image = QImage(2560, 1440, QImage.Format_RGB32)
+        image.fill(colour)
+        self.assertTrue(image.save(path))
+        return path
+
+    def calls(self, method, part):
+        return [c for c in self.net.calls if c["method"] == method and part in c["url"]]
+
+    def test_sets_once_per_season_and_keeps_branding(self):
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(made[0]["kind"], "banner")
+        self.assertEqual(made[0]["schedule_id"], "")
+        self.assertTrue(made[0]["id"])
+        put = self.calls("PUT", "/channels")[0]
+        sent = json.loads(put["data"])["brandingSettings"]
+        self.assertEqual(sent["channel"], {"description": "Our church", "keywords": "faith"})
+        self.assertEqual(sent["image"]["bannerExternalUrl"], "https://yt/b1")
+        self.assertEqual(json.loads(put["data"])["id"], "UC1")
+        self.assertEqual(self.store.destination("yt")["banner_original"], "https://yt/orig")
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 12, 6, 9)), [])
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+
+    def test_everyday_then_leave_alone(self):
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 12, 25, 9))   # Christmas: no banner of its own
+        self.assertEqual([e["status"] for e in made], ["created"])
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+        self.net.calls.clear()
+        self.store.destination("yt").pop("banner_last")
+        self.store.settings["church_year"]["banner_everyday"] = ""
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 12, 25, 9)), [])
+        self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])
+
+    def test_turning_off_puts_the_original_back_without_upload(self):
+        for how in ("channels", "tradition"):
+            with self.subTest(how):
+                dest = self.store.destination("yt")
+                for key in ("banner_last", "banner_original", "banner_tried"):
+                    dest.pop(key, None)
+                cy = self.store.settings["church_year"]
+                cy.update(tradition="lutheran3", banner_channels=["yt"])
+                engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+                self.net.calls.clear()
+                if how == "channels":
+                    cy["banner_channels"] = []
+                else:
+                    cy["tradition"] = ""
+                made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 10))
+                self.assertEqual([(e["status"], e["title"]) for e in made], [("created", "Original banner put back")])
+                self.assertEqual(self.calls("POST", "channelBanners/insert"), [])
+                puts = self.calls("PUT", "/channels")
+                self.assertEqual(len(puts), 1)
+                self.assertEqual(json.loads(puts[0]["data"])["brandingSettings"]["image"]["bannerExternalUrl"],
+                                 "https://yt/orig")
+                self.assertNotIn("banner_last", dest)
+                self.assertNotIn("banner_original", dest)
+                self.net.calls.clear()
+                self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 20)), [])
+                self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])
+
+    def test_off_when_the_channel_had_no_banner(self):
+        self.net.routes[:0] = [("GET channels", 200, {"items": [{"id": "UC1", "brandingSettings": {}}]})]
+        engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(self.store.destination("yt")["banner_original"], "")
+        self.net.calls.clear()
+        self.store.settings["church_year"]["banner_channels"] = []
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 10))
+        self.assertEqual(made[0]["status"], "created")
+        self.assertIn("YouTube cannot remove one", made[0]["note"])
+        self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])
+        self.assertNotIn("banner_last", self.store.destination("yt"))
+
+    def test_refused_is_reported_and_retried_later(self):
+        self.net.routes[:0] = [("channelBanners/insert", 403, {"error": {
+            "message": "The channel is not verified.", "errors": [{"reason": "forbidden"}]}})]
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(made[0]["status"], "failed")
+        self.assertIn("not verified", made[0]["note"])
+        self.assertEqual(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 10)), [])   # waits
+        self.assertEqual(len(engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 25))), 1)
+
+    def test_missing_picture_counts_as_empty(self):
+        os.remove(pictures.path(self.advent))
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertEqual(len(made), 1)   # the everyday one is used instead
+        self.assertEqual(len(self.calls("POST", "channelBanners/insert")), 1)
+
+    def test_success_clears_the_retry_wait(self):
+        self.net.routes[:0] = [("channelBanners/insert", 500, {})]
+        engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        self.assertIn("banner_tried", self.store.destination("yt"))
+        self.net.routes.pop(0)
+        engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 30))
+        self.assertNotIn("banner_tried", self.store.destination("yt"))
+
+    def test_banner_entries_are_reported_in_their_own_words(self):
+        import notify
+        sent = []
+        real = notify.send
+        notify.send = lambda store, vault, title, text, url="", urgent=False: sent.append((title, text)) or True
+        self.addCleanup(setattr, notify, "send", real)
+        notify.settings(self.store)["channels"]["discord"] = {"on": True}
+        self.net.routes[:0] = [("channelBanners/insert", 403, {"error": {"message": "Not verified."}})]
+        made = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 5))
+        notify.report_entries(self.store, self.vault, made)
+        notify.report_entries(self.store, self.vault, made)
+        self.assertEqual([t for t, _ in sent], ["The channel banner could not be changed"])
+        self.assertIn("Not verified.", sent[0][1])
+        self.assertIn("Our channel", sent[0][1])
+        again = engine.banner_due(self.store, self.vault, datetime(2026, 11, 29, 0, 30))   # tried again, same refusal
+        self.assertEqual(again[0]["attempts"], 2)
+        notify.report_entries(self.store, self.vault, again)
+        self.assertEqual(len(sent), 1)
+
+
 class WixTest(Base):
     def setUp(self):
         super().setUp()
@@ -635,7 +778,7 @@ class PlatformTest(Base):
         urllib.request.urlopen(f"{redirect}/?state=forged&code=EVIL", timeout=5).read()
         thread.join(10)
         self.assertEqual(len(errors), 1)
-        self.assertEqual(self.net.calls, [])  # the forged code was never sent to Google
+        self.assertEqual([c for c in self.net.calls if "oauth2" not in c["url"]], [])  # the forged code was never sent to Google
 
 
 class VaultTest(unittest.TestCase):

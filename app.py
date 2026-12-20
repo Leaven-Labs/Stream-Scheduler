@@ -99,6 +99,10 @@ def run_once():
     import notify
     store, vault = Store(), Vault()
     entries = engine.run_due(store, vault)
+    try:
+        entries = entries + engine.banner_due(store, vault)
+    except Exception as exc:   # never in the way of the scheduling
+        print(f"banner   Unexpected error: {type(exc).__name__}: {exc}")
     for opened in engine.open_obs(store, vault):
         print(f"obs      {opened['text']}")
     import winsetup

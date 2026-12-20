@@ -253,6 +253,36 @@ def dress(token, video_id, title, description, options):
     return notes
 
 
+def upload_banner(token, path):
+    """Send a picture to YouTube as a channel banner; returns the address YouTube keeps it at."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    kind = THUMBNAIL_TYPES.get(os.path.splitext(path)[1].lower(), "image/png")
+    answer = net.request("POST", f"{UPLOAD}/channelBanners/insert", {"uploadType": "media"}, token=token,
+                         timeout=120, raw=(data, kind))
+    if not answer.get("url"):
+        raise net.ApiError("YouTube did not accept the banner picture.")
+    return answer["url"]
+
+
+def current_banner(token):
+    """(the channel's id, its brandingSettings) for the signed-in channel."""
+    items = net.request("GET", f"{API}/channels", {"part": "brandingSettings", "mine": "true"},
+                        token=token).get("items")
+    if not items:
+        raise net.ApiError("YouTube did not find the channel.")
+    return items[0]["id"], items[0].get("brandingSettings") or {}
+
+
+def point_banner(token, url):
+    """Make the channel show the banner at `url`. The channel's other branding (description, keywords)
+    is sent back as it was, because YouTube replaces the whole of it."""
+    channel_id, branding = current_banner(token)
+    branding.setdefault("image", {})["bannerExternalUrl"] = url
+    net.request("PUT", f"{API}/channels", {"part": "brandingSettings"}, token=token,
+                body={"id": channel_id, "brandingSettings": branding})
+
+
 def broadcast(token, broadcast_id):
     """A broadcast of the channel by its id, or None when it is not there (deleted on YouTube)."""
     items = net.request("GET", f"{API}/liveBroadcasts", {"part": "snippet,status,contentDetails", "id": broadcast_id},

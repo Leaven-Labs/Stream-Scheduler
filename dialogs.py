@@ -18,7 +18,7 @@ from store import new_id
 from wizards import YouTubeOptions
 
 KIND_NAMES = {"youtube": "YouTube", "facebook": "Facebook", "wix": "Website", "wordpress": "WordPress",
-              "webhook": "Webhook"}
+              "webhook": "Webhook", "banner": "Channel banner"}
 
 
 def time_edit(text, clock):

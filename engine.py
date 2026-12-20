@@ -301,6 +301,96 @@ def refresh_pictures(store, vault, now=None):
     return touched
 
 
+def _banner_entry(dest, now, date, title, status, note):
+    return {"id": new_id(), "schedule_id": "", "schedule_name": "Channel banner", "date": date,
+            "when": now.strftime("%Y-%m-%dT%H:%M"), "destination_id": dest["id"],
+            "destination_name": dest["name"], "kind": "banner", "title": title,
+            "at": now.strftime("%Y-%m-%dT%H:%M:%S"), "attempts": 1, "status": status,
+            "remote_id": "", "url": "", "note": note}
+
+
+def _banner_attempt(store, entry):
+    """Count the tries at one banner change, and keep "told" so a refusal is reported once."""
+    old = store.entry("", entry["date"], entry["destination_id"])
+    if old and old["kind"] == "banner" and old["status"] == "failed" and old["title"] == entry["title"]:
+        entry["attempts"] = old.get("attempts", 1) + 1
+        if old.get("told"):
+            entry["told"] = True
+
+
+def banner_due(store, vault, now=None):
+    """Keep each chosen YouTube channel's banner in step with the church season of today (the season's
+    picture, else the everyday one, else the banner is left as it is). Switched off, or with no tradition,
+    the channel's own banner from before is put back, once. Returns the history entries made.
+    A refusal by YouTube is recorded and tried again after RETRY_AFTER; it never stops anything else."""
+    now = now or datetime.now()
+    church = store.settings.get("church_year") or {}
+    tradition = church.get("tradition")
+    chosen = church.get("banner_channels") or []
+    today = now.date()
+    season = None
+    if tradition:
+        season = next(iter(churchyear.seasons(tradition, today, today, church.get("orthodox_calendar", "new"))), None)
+    made = []
+    for dest in store.destinations:
+        if dest["kind"] != "youtube":
+            continue
+        on = bool(tradition) and dest["id"] in chosen
+        if not on and not dest.get("banner_last") and "banner_original" not in dest:
+            continue
+        if dest.get("banner_tried") and now - datetime.fromisoformat(dest["banner_tried"]) < RETRY_AFTER:
+            continue
+        if on:
+            if not season:
+                continue
+            season_id, season_name, first, _ = season
+            name = next((n for n in ((church.get("banners") or {}).get(season_id), church.get("banner_everyday"))
+                         if pictures.exists(n)), "")
+            key = f"{season_id}:{first.isoformat()}:{name}"
+            if not name or key == dest.get("banner_last"):
+                continue
+            entry = _banner_entry(dest, now, first.isoformat(), f"{season_name} banner", "failed", "")
+        elif not dest.get("banner_last"):   # nothing was ever changed (the first try failed): just forget it
+            dest.pop("banner_original", None)
+            dest.pop("banner_tried", None)
+            store.save()
+            continue
+        else:
+            entry = _banner_entry(dest, now, today.isoformat(), "Original banner put back", "failed", "")
+        try:
+            token = youtube.access_token(dest["client_id"], vault.get(dest["id"], "client_secret"),
+                                         vault.get(dest["id"], "refresh_token")) \
+                if on or dest.get("banner_original") else ""
+            if on:
+                if "banner_original" not in dest:   # the first time: remember the banner to put back
+                    dest["banner_original"] = youtube.current_banner(token)[1].get("image", {}).get(
+                        "bannerExternalUrl", "")
+                youtube.point_banner(token, youtube.upload_banner(token, pictures.path(name)))
+                dest["banner_last"] = key
+            elif dest.get("banner_original"):
+                youtube.point_banner(token, dest["banner_original"])
+                entry["note"] = "The channel's own banner is back."
+            else:
+                entry["title"] = "Channel banner left as it is"
+                entry["note"] = ("The channel had no banner before; YouTube cannot remove one, "
+                                 "so the last one stays.")
+            if not on:
+                for gone in ("banner_last", "banner_original"):
+                    dest.pop(gone, None)
+            dest.pop("banner_tried", None)
+            entry["status"] = "created"
+        except (net.ApiError, vault_module.VaultError) as exc:
+            entry["note"] = str(exc)
+            dest["banner_tried"] = now.strftime("%Y-%m-%dT%H:%M:%S")
+        except Exception as exc:   # a bug must not stop the other channels
+            entry["note"] = f"Unexpected error: {type(exc).__name__}: {exc}"
+            dest["banner_tried"] = now.strftime("%Y-%m-%dT%H:%M:%S")
+        _banner_attempt(store, entry)
+        store.put_entry(entry)
+        made.append(entry)
+    return made
+
+
 def verify(store, vault, now=None):
     """Look at every coming stream that was created and see whether it is still there: the broadcast on
     YouTube, and its link on the website. What is gone is marked to be done again. Returns how many."""

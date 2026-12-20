@@ -158,14 +158,22 @@ def _line(store, e):
 def report_entries(store, vault, entries):
     """Tell about streams that failed (once each) and, when asked, about streams that were created."""
     cfg = settings(store)
-    failed = [e for e in entries if e["status"] == "failed" and not e.get("waiting") and not e.get("told")]
+    failed = [e for e in entries if e["status"] == "failed" and not e.get("waiting") and not e.get("told")
+              and e["kind"] != "banner"]
+    banners = [e for e in entries if e["status"] == "failed" and not e.get("told") and e["kind"] == "banner"]
+    if banners and cfg["events"]["failed"] and active(store):
+        text = "\n".join(f"{_line(store, e)}: {e['note']}" for e in banners)
+        if send(store, vault, "The channel banner could not be changed", text + "\nThe app tries again every "
+                "15 minutes.", urgent=True):
+            for e in banners:
+                e["told"] = True
     if failed and cfg["events"]["failed"] and active(store):
         text = "\n".join(f"{_line(store, e)}: {e['note']}" for e in failed)
         if send(store, vault, "A stream could not be scheduled", text + "\nThe app tries again every 15 minutes.",
                 urgent=True):
             for e in failed:
                 e["told"] = True
-    made = [e for e in entries if e["status"] == "created" and e["kind"] == "youtube"]
+    made = [e for e in entries if e["status"] == "created" and e["kind"] == "youtube"]   # not the banner
     if made and cfg["events"]["created"] and active(store):
         for e in made:
             send(store, vault, "Stream scheduled", _line(store, e), e.get("url", ""))
