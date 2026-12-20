@@ -187,12 +187,17 @@ class UpcomingPage(Page):
         edited = "  ·  Edited for this date" if item["overridden"] else ""
         mid.addWidget(ui.label(f"{item['schedule']['name']}  ·  {titles.format_time(item['when'], self.clock)}"
                                f"  ·  {state}{edited}", "sub", wrap=True))
-        chips = QHBoxLayout()
-        chips.setSpacing(6)
         tag = church_tag(item)
         if tag:
             why = item["picture_why"]
-            chips.addWidget(ui.chip(tag, "warn" if "missing" in why or why.startswith("No ") else "", why))
+            day_row = QHBoxLayout()
+            day_chip = ui.chip(tag, "warn" if "missing" in why or why.startswith("No ") else "", why)
+            day_chip.setMinimumWidth(1)   # a long tag is cut short rather than widening the page
+            day_row.addWidget(day_chip)
+            day_row.addStretch(1)
+            mid.addLayout(day_row)
+        chips = QHBoxLayout()
+        chips.setSpacing(6)
         for dest, entry in item["targets"]:
             name = KIND_NAMES[dest["kind"]]
             if skipped:
