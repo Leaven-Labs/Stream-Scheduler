@@ -340,3 +340,85 @@ class ChurchTagTest(ChurchUiTest):
         self.assertEqual(mw.church_tag(found), "Third Sunday in Advent  ·  Advent picture")
         mw, found = self.item(follow=False, thumbnails={"advent": slot})
         self.assertEqual(mw.church_tag(found), "Third Sunday in Advent")
+
+
+class WelcomeTest(ChurchUiTest):
+    def welcome(self, opened=None):
+        return churchui.WelcomeDialog(None, self.store, opened or (lambda: None))
+
+    def test_a_fresh_store_gets_the_welcome(self):
+        import mainwindow
+        self.assertTrue(mainwindow.should_welcome(self.store))
+
+    def test_an_old_backup_gets_the_welcome(self):
+        import mainwindow
+        path = os.path.join(self.dir, "old.json")
+        self.welcome().finish()
+        self.store.backup(path)
+        self.store.restore(path)
+        self.assertFalse(mainwindow.should_welcome(self.store))   # a backup made after the welcome says so
+        import json
+        with open(path, encoding="utf-8") as fh:
+            saved = json.load(fh)
+        del saved["data"]["settings"]["welcomed"]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(saved, fh)
+        self.store.restore(path)
+        self.assertTrue(mainwindow.should_welcome(self.store))
+
+    def test_finishing_saves_the_calendar_and_counts_as_seen(self):
+        import mainwindow
+        dialog = self.welcome()
+        dialog.picker.set_value("lutheran3")
+        self.assertEqual(dialog.finish(), "")
+        self.assertEqual(self.church()["tradition"], "lutheran3")
+        self.assertFalse(mainwindow.should_welcome(self.store))
+        self.assertTrue(Store(self.store.path).settings["welcomed"])
+
+    def test_closing_counts_as_seen_and_changes_nothing_else(self):
+        import mainwindow
+        dialog = self.welcome()
+        dialog.picker.set_value("lutheran3")
+        dialog.reject()
+        self.assertFalse(mainwindow.should_welcome(self.store))
+        self.assertEqual(self.church()["tradition"], "")
+
+    def test_not_set_may_go_on(self):
+        dialog = self.welcome()
+        dialog.go(1)
+        dialog.next()
+        self.assertEqual(dialog.stack.currentIndex(), 2)
+        self.assertEqual(dialog.error.text(), "")
+        self.assertEqual(dialog.forward.text(), "Finish")
+
+    def test_connect_button_only_without_a_youtube_channel(self):
+        calls = []
+        dialog = self.welcome(lambda: calls.append(1))
+        self.assertFalse(dialog.connect_button.isHidden())
+        dialog.connect_button.click()
+        self.assertEqual(calls, [1])
+        self.youtube("a")
+        self.assertTrue(self.welcome().connect_button.isHidden())
+
+    def test_window_shows_it_once_only_when_visible_and_in_the_background(self):
+        import mainwindow
+        from unittest import mock
+        from vault import MemoryVault
+        shown = []
+        with mock.patch.object(churchui.WelcomeDialog, "exec", lambda d: shown.append(d) or 0):
+            quiet = mainwindow.MainWindow(self.store, MemoryVault(), background=False)
+            quiet.show()
+            APP.processEvents()
+            self.assertEqual(shown, [])
+            window = mainwindow.MainWindow(self.store, MemoryVault(), background=True)
+            APP.processEvents()
+            self.assertEqual(shown, [])   # not shown yet: nobody can see it
+            window.show()
+            APP.processEvents()
+            self.assertEqual(len(shown), 1)
+            window.hide()
+            window.show()
+            APP.processEvents()
+            self.assertEqual(len(shown), 1)
+            window.hide()
+            quiet.hide()

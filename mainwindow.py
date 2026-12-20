@@ -1037,6 +1037,11 @@ class SettingsPage(Page):
         self.set("autostart", on)
 
 
+def should_welcome(store):
+    """True until the first-run welcome has been seen (finished or closed)."""
+    return "welcomed" not in store.settings
+
+
 class MainWindow(QMainWindow):
     PAGES = [("upcoming", "Upcoming", UpcomingPage), ("schedules", "Schedules", SchedulesPage),
              ("destinations", "Destinations", DestinationsPage), ("history", "History", HistoryPage),
@@ -1050,6 +1055,7 @@ class MainWindow(QMainWindow):
         self.quitting = False
         self.told_tray = False
         self.told_version = ""
+        self.welcome_wanted = background and should_welcome(store)
         self.setWindowTitle(paths.APP_NAME)
         self.resize(1120, 740)
         self.setMinimumSize(900, 600)
@@ -1241,6 +1247,22 @@ class MainWindow(QMainWindow):
             ui.tell(self, "Unattended PC", "Automatic sign-in is on. Restart the computer to try it: it should "
                                            "sign in and lock by itself." + ("\n\n" + "\n".join(notes) if notes else ""))
         self.refresh()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.welcome_wanted:   # only once somebody can see the window; never over a hidden tray app
+            self.welcome_wanted = False
+            QTimer.singleShot(0, self.welcome)
+
+    def welcome(self):
+        if not should_welcome(self.store):
+            return
+        dialog = churchui.WelcomeDialog(self, self.store, self.connect_youtube)
+        dialog.exec()
+        self.refresh()
+
+    def connect_youtube(self):
+        self.pages[2].add(YouTubeWizard)
 
     def open_window(self):
         self.showNormal()

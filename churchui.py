@@ -4,12 +4,13 @@ from datetime import date, timedelta
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 import churchyear
 import pictures
 import ui
+import wizards
 
 EVERYDAY = "everyday"
 PREVIEW = (64, 36)
@@ -378,3 +379,46 @@ class ChurchYearSection(QWidget):
         def day(d):
             return f"{d:%b} {d.day}"
         return "This year: " + " · ".join(f"{name} {day(first)} – {day(last)}" for _, name, first, last in found)
+
+
+class WelcomeDialog(wizards.Wizard):
+    """Shown once, the first time the window opens: what the app does, which church calendar to follow,
+    and what to do next. Closing it any way counts as seen."""
+
+    def __init__(self, parent, store, open_youtube):
+        super().__init__(parent, "Welcome", "upcoming")
+        self.store, self.open_youtube = store, open_youtube
+        church = store.settings["church_year"]
+        self.picker = TraditionPicker(church.get("tradition") or "", church.get("orthodox_calendar") or "new")
+        self.connect_button = ui.button("Connect a YouTube channel", "primary", self.connect)
+        self.connect_button.setVisible(not self.has_youtube())
+        self.connect_button.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)   # not stretched across
+        self.add_step("Welcome", "Welcome to Stream Scheduler", [
+            ui.rich("Stream Scheduler puts your weekly services on YouTube by itself, with the date in each "
+                    "title, and keeps your website pointing at the next one. It can also give each stream the "
+                    "picture of its church season or feast day.")])
+        self.add_step("Your church's calendar", "Which church calendar do you follow?", [
+            self.picker, ui.label("You can change this any time in Settings → Church year.", "small", wrap=True)])
+        self.add_step("Next steps", "Next steps", [
+            self.connect_button,
+            ui.label("Add a picture for each season and feast day in Settings → Church year.", wrap=True)])
+        self.ready()
+
+    def has_youtube(self):
+        return any(d["kind"] == "youtube" for d in self.store.destinations)
+
+    def connect(self):
+        self.open_youtube()
+        self.connect_button.setVisible(not self.has_youtube())
+
+    def finish(self):
+        church = self.store.settings["church_year"]
+        church["tradition"], church["orthodox_calendar"] = self.picker.value()
+        self.store.settings["welcomed"] = True
+        self.store.save()
+        return ""
+
+    def reject(self):
+        self.store.settings["welcomed"] = True
+        self.store.save()
+        super().reject()
