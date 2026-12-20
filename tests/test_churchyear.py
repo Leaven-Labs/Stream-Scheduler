@@ -64,6 +64,23 @@ class ChurchYearTests(unittest.TestCase):
         tuesday = churchyear.day("lutheran3", datetime(2027, 3, 2, 19, 0))   # next day is an ordinary Wednesday
         self.assertEqual(tuesday["date"], date(2027, 3, 2))
 
+    def test_evening_rule_only_moves_to_a_sunday_from_a_non_feast_day(self):
+        for tradition in ("lutheran3", "catholic", "none"):
+            maundy = churchyear.day(tradition, datetime(2027, 3, 25, 19, 0))
+            self.assertEqual(maundy["feast"], "maundy_thursday" if tradition != "none" else None, tradition)
+            self.assertEqual(maundy["date"], date(2027, 3, 25) if tradition != "none" else maundy["date"])
+        self.assertEqual(churchyear.day("lutheran3", datetime(2027, 10, 31, 19, 0))["feast"], "reformation")
+        self.assertNotEqual(churchyear.day("lutheran3", datetime(2027, 2, 9, 19, 0))["feast"], "ash_wednesday")
+        self.assertEqual(churchyear.day("lutheran3", datetime(2027, 2, 9, 19, 0))["date"], date(2027, 2, 9))
+        self.assertEqual(churchyear.day("lutheran3", datetime(2026, 11, 28, 17, 0))["name"], "First Sunday in Advent")
+        self.assertEqual(churchyear.day("lutheran3", datetime(2027, 3, 27, 20, 0))["feast"], "easter_day")
+
+    def test_catholic_holy_family(self):
+        self.assertEqual(churchyear.day("catholic", datetime(2026, 12, 27, 9))["name"], "The Holy Family")
+        self.assertEqual(churchyear.day("catholic", datetime(2022, 12, 30, 9))["name"], "The Holy Family")
+        self.assertEqual(churchyear.day("catholic", datetime(2022, 12, 31, 9))["name"], "")
+        self.assertEqual(churchyear.day("catholic", datetime(2027, 1, 3, 9))["name"], "Epiphany")
+
     def test_christmas_eve(self):
         morning = churchyear.day("lutheran3", datetime(2028, 12, 24, 10, 0))   # a Sunday
         self.assertEqual((morning["season"], morning["feast"], morning["name"]),

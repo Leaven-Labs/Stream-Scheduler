@@ -3,8 +3,8 @@
 Pure calendar arithmetic from Easter and Christmas; no network, no windows. A tradition (Lutheran
 three-year, Roman Catholic, ...) has its own calendar class listing its seasons and feast days;
 Lutheran three-year is the reference. A service at 16:00 or later counts as the next day when that day
-is a Sunday or a feast day (a Saturday-evening service is the Sunday's); Dec 24 from 16:00 is always
-Christmas Eve. day() gives the answer for one service time, slots() lists the seasons and feast days a
+is a Sunday and its own day is not a feast day (a Saturday-evening service is the Sunday's, Maundy
+Thursday's is not Friday's); Dec 24 from 16:00 is always Christmas Eve. day() gives the answer for one service time, slots() lists the seasons and feast days a
 tradition has (the Settings rows), seasons() lists the seasons over a stretch of dates.
 """
 from datetime import date, time, timedelta
@@ -19,7 +19,7 @@ TRADITIONS = [
     ("orthodox", "Orthodox"),
     ("none", "No church calendar"),
 ]
-EVENING = time(16, 0)   # from here a service counts as the next day, if that is a Sunday or a feast
+EVENING = time(16, 0)   # from here a service counts as the next day, if that is a Sunday and its own day is no feast
 
 _ORDINALS = ("First Second Third Fourth Fifth Sixth Seventh Eighth Ninth Tenth Eleventh Twelfth "
              "Thirteenth Fourteenth Fifteenth Sixteenth Seventeenth Eighteenth Nineteenth").split()
@@ -220,7 +220,15 @@ class _Catholic(_Lutheran3):
             return "christ_the_king"
         return None
 
+    @staticmethod
+    def holy_family(year):
+        """The Sunday in the octave of Christmas (Dec 26-31), or Dec 30 when Christmas is a Sunday."""
+        xmas = date(year, 12, 25)
+        return date(year, 12, 30) if xmas.weekday() == 6 else xmas + timedelta(days=6 - xmas.weekday())
+
     def sunday_name(self, d, season):
+        if d == self.holy_family(d.year):
+            return "The Holy Family"
         if season == "ordinary":
             if d < self.easter(d.year):
                 first = _sunday_on_or_before(self.baptism(d.year)) + timedelta(days=7)
@@ -371,7 +379,7 @@ def day(tradition, when, orthodox_calendar="new"):
     eve = cal.eve(d.year) == d and when.time() >= EVENING
     if when.time() >= EVENING and not eve:
         tomorrow = d + timedelta(days=1)
-        if tomorrow.weekday() == 6 or cal.feast(tomorrow):
+        if tomorrow.weekday() == 6 and not cal.feast(d):
             d = tomorrow
     feast = cal.EVE_FEAST if eve else cal.feast(d)
     season = _season_on(cal, d)
@@ -380,6 +388,7 @@ def day(tradition, when, orthodox_calendar="new"):
     if not feast and not season:
         return None
     feast_name, parent = feast_names[feast] if feast else ("", season)
-    sunday = cal.sunday_name(d, season) if d.weekday() == 6 and season else ""
+    named = d.weekday() == 6 or d == getattr(cal, "holy_family", lambda y: None)(d.year)
+    sunday = cal.sunday_name(d, season) if named and season else ""
     return {"date": d, "season": season, "season_name": names[parent], "feast": feast,
             "feast_name": feast_name, "picture_season": parent, "name": feast_name or sunday}

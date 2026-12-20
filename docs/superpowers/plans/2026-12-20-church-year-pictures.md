@@ -17,7 +17,7 @@
 - Existing schedules must not change: `follow_church_year` missing = off; per-stream `church_year` missing = as the schedule.
 - Streams created before this feature (entry without `"picture"`) count as already right: nothing is re-sent.
 - Banner: JPG/PNG, ≤ 6 MB, ≥ 2048×1152, 16:9. Thumbnail: JPG/PNG, ≤ 2 MB (existing `youtube.thumbnail_problem`), 1280×720 recommended.
-- Evening rule: a service at **16:00 or later** counts as the next day when the next day is a Sunday or a feast day. Dec 24 from 16:00 is always Christmas Eve.
+- Evening rule: a service at **16:00 or later** counts as the next day when the next day is a Sunday and the service's own day is not a feast day. Dec 24 from 16:00 is always Christmas Eve.
 - Christmas Eve's parent season is Christmas (picture fallback, `{season}`, tag).
 - The channel banner follows seasons only; a season without a banner uses the everyday banner, else leaves it.
 - Backups stay one JSON file; old backups restore unchanged.

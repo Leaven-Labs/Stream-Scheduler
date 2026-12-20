@@ -113,7 +113,7 @@ Epiphany (Jan 6) is the real date, except in Roman Catholic, where the builder f
 
 **The day that counts** is the service's own date and time as the stream will happen (after any
 per-stream time change), never the day the stream is created. **An evening service counts as the next
-day** when that day is a Sunday or a feast day: a service starting at **4 PM or later** gets the next
+day** when that day is a Sunday and the service's own day is not a feast day: a service starting at **4 PM or later** gets the next
 day's season, feast, picture and names. So a Saturday-evening service before Advent 1 is the First
 Sunday in Advent, and the Easter Vigil is Easter. Christmas Eve is the exception that stays put: a
 service on Dec 24 from 4 PM is always Christmas Eve, and before 4 PM it is Dec 24's own day (Advent,
