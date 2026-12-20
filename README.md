@@ -3,13 +3,14 @@
 <p align="center">Schedules your weekly live streams on <b>YouTube</b> by itself, with the date of each<br>
 stream already in the title, shows the coming stream on your website, and tells you when one needs you.</p>
 
-> **v0.0.8 alpha.** YouTube scheduling and the Wix website update are confirmed on a real channel and
+> **v0.0.9 alpha.** YouTube scheduling and the Wix website update are confirmed on a real channel and
 > site. New in 0.0.8, **not yet tried with a real OBS or on a real Windows PC**: OBS checked (and
 > opened) before each service, and the optional Unattended PC settings on Windows. The look of 0.0.7
 > is not yet seen on a real Windows PC or Mac. New since 0.0.5 and **not yet confirmed on real accounts**: alerts (email, Discord, Slack,
 > Pushover), thumbnails, playlists and the other YouTube settings, cancelling a stream, WordPress and
 > webhook destinations, and the notice of new versions. New and **not yet confirmed on a real channel**:
-> church year pictures, and the channel banner that changes with the season. Please report what you find.
+> church year pictures, the channel banner that changes with the season, and the stream's picture in
+> "Stream scheduled" alerts. Please report what you find.
 
 ![Upcoming streams](docs/upcoming-dark.png)
 
@@ -32,7 +33,9 @@ stream already in the title, shows the coming stream on your website, and tells 
 - **Preview before it is sent.** *Preview what is sent* shows the title, description, time and every
   setting of the next streams, without sending anything.
 - **Alerts.** Be told by email, Discord, Slack or Pushover when a stream could not be scheduled or a
-  sign-in stopped working, with an optional weekly summary of what is in place.
+  sign-in stopped working, with an optional weekly summary of what is in place. When you choose to be
+  told each time a stream is scheduled, the alert names its picture, says whether YouTube took it, and
+  shows a small copy (email, Discord, Pushover).
 - **Check and repair.** *Check now* sees whether every scheduled stream is still on YouTube and still
   shown on the website, and puts back what is missing. *Update now* sends one stream again.
 - **Your website follows along.** After a stream is created on YouTube, a page of your Wix or

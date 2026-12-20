@@ -1,12 +1,12 @@
-The ninth alpha of Stream Scheduler: it schedules your YouTube live streams by itself, with the date
+The tenth alpha of Stream Scheduler: it schedules your YouTube live streams by itself, with the date
 of each stream in the title, shows the coming stream on your website, and tells you when one needs you.
 
 > **Alpha.** YouTube scheduling and the Wix website update are confirmed on a real channel and site.
-> Everything new in 0.0.8, and everything under "New in 0.0.5" that talks to another service, passed
-> its automated tests but is **not yet confirmed with a real OBS, on a real Windows PC or on real
-> accounts**. Try each one once before relying on it.
+> Everything new in 0.0.9 and 0.0.8, and everything under "New in 0.0.5" that talks to another service,
+> passed its automated tests but is **not yet confirmed on a real channel, with a real OBS, on a real
+> Windows PC or on real accounts**. Try each one once before relying on it.
 
-## Next release
+## New in 0.0.9
 
 **Church year pictures**
 
@@ -15,15 +15,30 @@ of each stream in the title, shows the coming stream on your website, and tells 
   Presbyterian / Reformed or Orthodox (new or old calendar).
 - **A picture for each season and feast day,** your own, kept in the app's folder and in backups. Each
   stream gets the picture of its service date, falling back from the feast day to its season and then to
-  the schedule's own thumbnail. A service at 4 PM or later counts as the next day; Christmas Eve has its own.
+  the schedule's own thumbnail. A Saturday service at 4 PM or later counts as Sunday (the
+  Easter Vigil as Easter); Christmas Eve has its own.
 - **`{season}` and `{feast}`** can be used in titles and descriptions. Upcoming shows the day in the church
   year and which picture a stream will get, and tells you when a picture file is missing.
 - **The channel banner can follow the season** (a switch per channel, off by default). Switching it off
   puts the old banner back.
 - Schedules and single streams choose whether to follow the church year; existing ones do not change.
 
-The church year pictures and the channel banner passed the automated tests but are **not yet confirmed on
-a real channel**. Try them once before relying on them.
+**The picture in "Stream scheduled" alerts**
+
+- **Each "Stream scheduled" alert names the stream's picture** and whether YouTube took it ("Picture:
+  Advent picture ✓ set on YouTube", or "✗ YouTube refused it" with YouTube's reason).
+- **A small copy of the picture** comes with the alert by email, Discord and Pushover. Slack gets the line
+  only. If the picture cannot be attached, the alert still goes out without it.
+- **The tray's "Stream scheduled" pop-up shows the picture** as its icon, unless YouTube refused it.
+- "Stream scheduled" alerts stay off until you switch them on (Alerts).
+
+**Smaller changes**
+
+- After installing, the welcome window waits until the Unattended PC guide is closed, and starting that
+  guide again while it is open brings the open one forward.
+
+The church year pictures, the channel banner and the pictures in alerts passed the automated tests but are
+**not yet confirmed on a real channel or real alert accounts**. Try them once before relying on them.
 
 ## New in 0.0.8
 
@@ -141,7 +156,9 @@ must be running to save sign-ins.
   `{number}`, `{nth}`, `{note}`
 - Thumbnails, playlists, category, delay and who can watch
 - Change, skip or cancel a single stream; check and repair what was scheduled; preview before sending
-- Alerts by email, Discord, Slack and Pushover
+- Alerts by email, Discord, Slack and Pushover, with the stream's picture when it is scheduled
+- Church year pictures: the picture of each stream's season or feast day, `{season}` and `{feast}` in
+  titles, and a channel banner that can follow the season
 - YouTube, Wix, WordPress and webhooks, each with a step-by-step setup guide
 - A persistent YouTube stream key: your encoder keeps the same key every week; starting and ending
   automatically with OBS, per channel or per schedule
