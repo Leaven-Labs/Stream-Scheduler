@@ -7,6 +7,8 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QSizePolicy,
                                QVBoxLayout, QWidget)
 
+import shiboken6
+
 import churchyear
 import pictures
 import ui
@@ -95,6 +97,24 @@ class TraditionPicker(QWidget):
 
     def calendar_shown(self):
         return not self.calendar.isHidden()
+
+
+def save_picture(store, slot, kind, path):
+    """Copy a picture into the app's folder and use it for a slot ("everyday" for the everyday banner), then
+    save. Returns why it cannot be used ("" when it is saved). Needs no window, so it works even when the
+    section that asked was redrawn meanwhile."""
+    reason = pictures.problem(path, kind)
+    if reason:
+        return reason
+    church = store.settings["church_year"]
+    name = pictures.add(path)
+    if kind == "banner" and slot == EVERYDAY:
+        church["banner_everyday"] = name
+    else:
+        church["thumbnails" if kind == "thumbnail" else "banners"][slot] = name
+    pictures.tidy(store.settings)
+    store.save()
+    return ""
 
 
 class ChurchYearSection(QWidget):
@@ -193,17 +213,11 @@ class ChurchYearSection(QWidget):
 
     def choose(self, slot, kind, path):
         """Use a picture for a slot. Returns why it cannot be used ("" when it is saved)."""
-        reason = pictures.problem(path, kind)
-        if reason:
-            return reason
-        name = pictures.add(path)
-        if kind == "banner" and slot == EVERYDAY:
-            self.church["banner_everyday"] = name
-        else:
-            self.church["thumbnails" if kind == "thumbnail" else "banners"][slot] = name
-        self._save()
-        self.rebuild()
-        return ""
+        reason = save_picture(self.store, slot, kind, path)
+        if not reason:
+            self.on_change()
+            self.rebuild()
+        return reason
 
     def clear(self, slot, kind):
         if kind == "banner" and slot == EVERYDAY:
@@ -214,12 +228,23 @@ class ChurchYearSection(QWidget):
         self.rebuild()
 
     def pick(self, slot, kind):
-        path, _ = QFileDialog.getOpenFileName(self, "Choose a picture", "", "Pictures (*.png *.jpg *.jpeg)")
+        # The file window belongs to the main window, not to this section: while it is open the page may be
+        # redrawn, which deletes this section (and, on Windows, would take the file window's parent with it).
+        window, store, on_change = self.window(), self.store, self.on_change
+        path, _ = QFileDialog.getOpenFileName(window, "Choose a picture", "", "Pictures (*.png *.jpg *.jpeg)")
         if not path:
             return
-        reason = self.choose(slot, kind, path)
+        if shiboken6.isValid(self):
+            reason = self.choose(slot, kind, path)
+        else:   # redrawn meanwhile: save the picture all the same, and show it in the section that is there now
+            reason = save_picture(store, slot, kind, path)
+            if not reason:
+                on_change()
+                shown = window.findChild(ChurchYearSection) if shiboken6.isValid(window) else None
+                if shown is not None:
+                    shown.rebuild()
         if reason:
-            ui.tell(self, "Church year", reason)
+            ui.tell(window if shiboken6.isValid(window) else None, "Church year", reason)
 
     def set_banner_channels(self, on):
         ids = [d["id"] for d in self.store.destinations if d["kind"] == "youtube"]
