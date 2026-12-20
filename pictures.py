@@ -79,7 +79,11 @@ def used(settings):
 
 def missing(settings):
     """Slot ids whose picture file is not in the folder."""
-    return [slot for slot, name in _slots(settings) if name and not exists(name)]
+    found = []
+    for slot, name in _slots(settings):
+        if name and not exists(name) and slot not in found:
+            found.append(slot)
+    return found
 
 
 def tidy(settings):

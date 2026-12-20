@@ -77,7 +77,8 @@ class Store:
             raise ValueError("This file is not a Stream Scheduler backup.")
         with self.lock:
             data = self._whole(saved.get("data"), "The backup")
-            pictures.unpack(saved.get("pictures") or {})
+            packed = saved.get("pictures")
+            pictures.unpack(packed if isinstance(packed, dict) else {})
             self.data = data
             self.save()
             return pictures.missing(self.data["settings"])

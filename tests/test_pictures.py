@@ -107,6 +107,18 @@ class PicturesTest(unittest.TestCase):
         self.assertEqual(sorted(store.restore(os.path.join(self.dir, "m.json"))),
                          ["easter", "everyday", "lent"])
 
+    def test_missing_has_no_duplicate_ids_and_keeps_order(self):
+        settings = {"church_year": {"thumbnails": {"easter": "a" * 64 + ".png", "lent": "b" * 64 + ".png"},
+                                    "banners": {"easter": "c" * 64 + ".jpg"}}}
+        self.assertEqual(pictures.missing(settings), ["easter", "lent"])
+
+    def test_restore_ignores_a_pictures_value_that_is_not_a_dict(self):
+        store = Store(os.path.join(self.dir, "config.json"))
+        for bad in ([], "x", 5):
+            with open(os.path.join(self.dir, "n.json"), "w") as fh:
+                json.dump({"backup_of": paths.APP_NAME, "data": {"settings": {}}, "pictures": bad}, fh)
+            self.assertEqual(store.restore(os.path.join(self.dir, "n.json")), [])
+
     def test_unpack_refuses_odd_names(self):
         pictures.unpack({"../evil.png": "AAAA", "x.png": "AAAA"})
         self.assertFalse(os.path.exists(os.path.join(pictures.folder(), "..", "evil.png")))
