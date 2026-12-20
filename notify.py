@@ -206,8 +206,18 @@ def report_missed(store, vault, now):
 PICTURES_AHEAD = timedelta(days=14)
 
 
+def _season_start(store, day):
+    """The first day of the occurrence of the day's picture season that holds (or, for Christmas Eve,
+    follows) the church date: what identifies the occasion a picture is missing for."""
+    church = store.settings.get("church_year") or {}
+    date = day["date"]
+    found = churchyear.seasons(church["tradition"], date, date + timedelta(days=7),
+                               church.get("orthodox_calendar", "new"))
+    return next((first for sid, _, first, last in found if sid == day["picture_season"] and last >= date), date)
+
+
 def report_pictures(store, vault, now):
-    """Tell, once each, about a stream within 14 days whose church season has no picture, and about a
+    """Tell, once per season coming up (not per stream), about a stream within 14 days whose season has no picture, and about a
     season starting within 14 days that has no banner (nor an everyday one) while the banner is on."""
     cfg = settings(store)
     if not (cfg["events"]["pictures"] and active(store)):
@@ -219,7 +229,7 @@ def report_pictures(store, vault, now):
         if (item["skipped"] or not item["church"] or not item["picture_why"].startswith("No ")
                 or not engine.follows_church_year(item["schedule"], item["date"])):
             continue
-        key = f"picture:{item['schedule']['id']}:{item['date']}"
+        key = f"picture:{item['church']['picture_season']}:{_season_start(store, item['church'])}"
         if key not in cfg["sent"] and send(
                 store, vault, "A season has no picture yet",
                 f"{item['title']} ({titles.short_day(item['when'], clock)}) is in {item['church']['season_name']}, "

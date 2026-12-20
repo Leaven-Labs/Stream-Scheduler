@@ -350,13 +350,21 @@ class NotifyTest(core.Base):
         self.church()
         notify.report_pictures(self.store, self.vault, SAT)
         told = self.told()
-        self.assertEqual(len(told), 2)   # the streams of November 14 and 21
+        self.assertEqual(len(told), 1)   # the streams of November 14 and 21 are one occasion: Pentecost
         notify.report_pictures(self.store, self.vault, SAT)
         self.assertEqual(self.told(), told)
         self.assertIn("A season has no picture yet", told[0])
         self.assertIn("Sunday Service - November 14, 2027 (Sun, Nov 14 at 8:00 AM) is in Pentecost, ", told[0])
         self.assertIn("which has no picture. It will use the schedule's own. Add one in Settings", told[0])
-        self.assertIn("picture:s1:2027-11-14", notify.settings(self.store)["sent"])
+        self.assertEqual([k for k in notify.settings(self.store)["sent"] if k.startswith("picture:")],
+                         ["picture:pentecost:2027-05-16"])
+
+    def test_two_schedules_on_the_same_day_give_one_alert(self):
+        self.church()
+        second = dict(self.store.schedules[0], id="s2", name="Second")
+        self.store.schedules.append(second)
+        notify.report_pictures(self.store, self.vault, SAT)
+        self.assertEqual(len(self.told()), 1)
 
     def test_no_picture_alert_when_not_following_the_church_year_or_switched_off(self):
         self.church()
