@@ -18,6 +18,27 @@ from store import Store
 APP = ui.start_app(["test"])
 
 
+def dispose_windows():
+    """Close every window a test made, so none outlives the test or Qt itself: wait for background work
+    (a main window made with background=True starts its own checks), stop the main window's timer, and
+    delete the windows now rather than at Python's exit, where Qt may already be gone."""
+    from PySide6.QtCore import QEvent, QThreadPool
+    QThreadPool.globalInstance().waitForDone(10000)
+    APP.processEvents()
+    for window in APP.topLevelWidgets():
+        timer = getattr(window, "timer", None)
+        if timer is not None:
+            timer.stop()
+        window.hide()
+        window.deleteLater()
+    APP.sendPostedEvents(None, QEvent.DeferredDelete)
+    QThreadPool.globalInstance().waitForDone(10000)
+
+
+def tearDownModule():
+    dispose_windows()
+
+
 class ChurchUiTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -28,6 +49,7 @@ class ChurchUiTest(unittest.TestCase):
         self.asked = []
 
     def tearDown(self):
+        dispose_windows()   # before the data folder goes: a window's background work may still use it
         if self.old is None:
             os.environ.pop("STREAM_SCHEDULER_DATA_DIR", None)
         else:
