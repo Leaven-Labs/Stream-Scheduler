@@ -1058,6 +1058,7 @@ class MainWindow(QMainWindow):
         self.told_version = ""
         self.welcome_wanted = background and should_welcome(store)
         self.unattended_open = False
+        self.unattended_wizard = None
         self.welcome_pending = False
         self.setWindowTitle(paths.APP_NAME)
         self.resize(1120, 740)
@@ -1245,6 +1246,11 @@ class MainWindow(QMainWindow):
     # ---- window and tray ----
     def open_unattended(self):
         """Settings → Unattended PC, and its guide (also from the installer's last page)."""
+        if self.unattended_open:   # a second launch while the guide is open: show it, never a second one
+            if self.unattended_wizard is not None:
+                self.unattended_wizard.raise_()
+                self.unattended_wizard.activateWindow()
+            return
         self.unattended_open = True   # the welcome waits until this is closed
         try:
             self.open_window()
@@ -1252,7 +1258,7 @@ class MainWindow(QMainWindow):
             if not winsetup.supported():
                 ui.tell(self, "Unattended PC", "Running unattended is set up on Windows only.")
                 return
-            wizard = UnattendedWizard(self, self.store, self.vault)
+            wizard = self.unattended_wizard = UnattendedWizard(self, self.store, self.vault)
             if wizard.exec():
                 notes = wizard.destination["notes"]
                 ui.tell(self, "Unattended PC", "Automatic sign-in is on. Restart the computer to try it: it should "
@@ -1260,6 +1266,7 @@ class MainWindow(QMainWindow):
             self.refresh()
         finally:
             self.unattended_open = False
+            self.unattended_wizard = None
             if self.welcome_pending:
                 self.welcome_pending = False
                 QTimer.singleShot(0, self.welcome)

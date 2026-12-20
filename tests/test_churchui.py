@@ -445,6 +445,34 @@ class WelcomeTest(ChurchUiTest):
         self.assertEqual(order, ["guide start", "guide end", "welcome"])
         self.assertFalse(window.unattended_open)
 
+    def test_a_second_unattended_launch_shows_the_open_guide(self):
+        import mainwindow
+        from unittest import mock
+        from vault import MemoryVault
+        order, inside = [], []
+
+        def guide():
+            order.append("guide start")
+            window.open_unattended()   # the running copy is told "unattended" again
+            inside.append(window.unattended_open)
+            APP.processEvents()        # the welcome must not appear over the guide
+            order.append("guide end")
+            return 0
+
+        window = mainwindow.MainWindow(self.store, MemoryVault(), background=True)
+        with mock.patch.object(churchui.WelcomeDialog, "exec", lambda d: order.append("welcome") or 0), \
+                mock.patch("mainwindow.UnattendedWizard") as wizard, mock.patch("mainwindow.winsetup.supported",
+                                                                               return_value=True):
+            wizard.return_value.exec.side_effect = guide
+            window.open_unattended()
+            APP.processEvents()
+        window.hide()
+        self.assertEqual(wizard.call_count, 1)
+        wizard.return_value.raise_.assert_called()
+        self.assertEqual(inside, [True])
+        self.assertEqual(order, ["guide start", "guide end", "welcome"])
+        self.assertFalse(window.unattended_open)
+
     def test_tray_message_for_a_made_entry_carries_the_picture(self):
         import mainwindow
         from unittest import mock
