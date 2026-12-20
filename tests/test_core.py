@@ -126,6 +126,29 @@ class RecurrenceTest(unittest.TestCase):
 
 
 class EngineTest(Base):
+    def test_church_year_words_in_the_title(self):
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "orthodox_calendar": "new"}
+        self.store.schedules[0]["title"] = "{feast} {date}"
+        title, _, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 13, 8))
+        self.assertEqual(title, "Third Sunday in Advent December 13, 2026")
+        title, _, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 16, 8))
+        self.assertEqual(title, "December 16, 2026")
+        self.store.settings["church_year"]["tradition"] = ""
+        title, _, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 13, 8))
+        self.assertEqual(title, "{feast} December 13, 2026")
+
+    def test_description_keeps_newlines_when_feast_is_empty(self):
+        self.store.settings["church_year"] = {"tradition": "lutheran3", "orthodox_calendar": "new"}
+        self.store.schedules[0]["description"] = "{season} {feast} today.\n\nJoin us at church."
+        _, desc, _ = engine.text_for(self.store, self.store.schedules[0], datetime(2026, 12, 16, 8))
+        self.assertEqual(desc, "Advent today.\n\nJoin us at church.")
+
+    def test_church_year_settings_are_not_shared_between_stores(self):
+        self.assertIsNot(Store._whole({}, "x")["settings"]["church_year"],
+                         Store._whole({}, "x")["settings"]["church_year"])
+        self.assertEqual(Store._whole({"settings": {"church_year": {"tradition": "x"}}}, "x")
+                         ["settings"]["church_year"]["orthodox_calendar"], "new")
+
     def test_nothing_before_saturday_morning(self):
         self.assertEqual(engine.run_due(self.store, self.vault, datetime(2027, 11, 13, 8, 59)), [])
         self.assertEqual(self.net.calls, [])

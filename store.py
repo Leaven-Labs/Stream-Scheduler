@@ -4,6 +4,7 @@ history.
 No secrets are written here. A destination holds only what is safe to read (its name, the channel or
 Page id, the OAuth client id); its tokens are in the system keychain (vault.py), found by its id.
 """
+import copy
 import json
 import os
 import secrets
@@ -12,7 +13,9 @@ from datetime import datetime
 
 import paths
 
-DEFAULT_SETTINGS = {"theme": "auto", "clock": "12", "tray": True, "autostart": False, "update_check": True, "motion": True}
+DEFAULT_SETTINGS = {"theme": "auto", "clock": "12", "tray": True, "autostart": False, "update_check": True, "motion": True,
+                    "church_year": {"tradition": "", "orthodox_calendar": "new", "thumbnails": {}, "banners": {},
+                                    "banner_everyday": "", "banner_channels": []}}
 HISTORY_LIMIT = 500
 
 
@@ -43,7 +46,11 @@ class Store:
                                                  for k in ("destinations", "encoders", "schedules", "history")):
             raise ValueError(f"{where} is not a settings file")
         data.setdefault("version", 1)
-        data["settings"] = {**DEFAULT_SETTINGS, **(data.get("settings") or {})}
+        saved = data.get("settings") or {}
+        data["settings"] = {**copy.deepcopy(DEFAULT_SETTINGS), **saved}
+        church = saved.get("church_year")
+        data["settings"]["church_year"] = {**copy.deepcopy(DEFAULT_SETTINGS["church_year"]),
+                                           **(church if isinstance(church, dict) else {})}
         for key in ("destinations", "encoders", "schedules", "history"):
             data.setdefault(key, [])
         return data

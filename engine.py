@@ -4,8 +4,10 @@ run_due() is called every minute while the app runs (and by `app.py --run` from 
 scheduler). It is safe to call again and again: a stream that was created at a destination is
 written to the history at once and is never created twice.
 """
+import re
 from datetime import datetime, time, timedelta
 
+import churchyear
 import facebook
 import net
 import obs
@@ -34,6 +36,14 @@ class Waiting(net.ApiError):
     """Not a failure yet: a website waits for the YouTube stream whose link it shows."""
 
 
+def church_day(store, when):
+    """The church-year day of a service at `when` (churchyear.day), or None when no tradition is set."""
+    church = store.settings.get("church_year") or {}
+    if not church.get("tradition"):
+        return None
+    return churchyear.day(church["tradition"], when, church.get("orthodox_calendar", "new"))
+
+
 def text_for(store, schedule, when):
     """(title, description, overridden) of the stream at `when`: the schedule's templates with the date
     filled in, unless the user typed other words for this one date."""
@@ -41,9 +51,14 @@ def text_for(store, schedule, when):
     clock = store.settings.get("clock", "12")
     more = {"series": schedule.get("series", ""), "note": over.get("note", ""),
             "number": recurrence.number(schedule, when)}
+    day = church_day(store, when)
+    if day:
+        more.update(season=day["season_name"], feast=day["name"])
     fill = lambda text: titles.render(text, when, schedule.get("date_format", "long"), clock, more)
     title = " ".join(fill(over["title"] if over.get("title") else schedule.get("title", "")).split())
     description = fill(over["description"] if "description" in over else schedule.get("description", "")).strip()
+    if day:   # an empty {season} or {feast} leaves a gap: close it, line by line
+        description = "\n".join(re.sub(r" {2,}", " ", line) for line in description.split("\n"))
     return title, description, bool(over.get("title") or "description" in over or over.get("time")
                                     or over.get("note") or over.get("thumbnail"))
 

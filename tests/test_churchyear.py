@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import churchyear
+import titles
 
 
 class ChurchYearTests(unittest.TestCase):
@@ -245,3 +246,11 @@ class ChurchYearTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TitlesChurchTest(unittest.TestCase):
+    def test_fills_when_given_and_keeps_braces_otherwise(self):
+        when = datetime(2026, 12, 13, 9)
+        self.assertEqual(titles.render("{feast} - {date}", when, more={"season": "Advent", "feast": "Third Sunday in Advent"}),
+                         "Third Sunday in Advent - December 13, 2026")
+        self.assertEqual(titles.render("{season}", when), "{season}")
