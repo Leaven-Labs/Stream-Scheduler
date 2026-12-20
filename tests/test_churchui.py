@@ -422,6 +422,51 @@ class WelcomeTest(ChurchUiTest):
         self.youtube("a")
         self.assertTrue(self.welcome().connect_button.isHidden())
 
+    def test_the_welcome_waits_for_the_unattended_guide(self):
+        import mainwindow
+        from unittest import mock
+        from vault import MemoryVault
+        order = []
+
+        def guide(wizard):
+            order.append("guide start")
+            APP.processEvents()   # the queued welcome fires while the guide is open
+            order.append("guide end")
+            return 0
+
+        window = mainwindow.MainWindow(self.store, MemoryVault(), background=True)
+        with mock.patch.object(churchui.WelcomeDialog, "exec", lambda d: order.append("welcome") or 0), \
+                mock.patch("mainwindow.UnattendedWizard") as wizard, mock.patch("mainwindow.winsetup.supported",
+                                                                               return_value=True):
+            wizard.return_value.exec.side_effect = lambda: guide(None)
+            window.open_unattended()
+            APP.processEvents()
+        window.hide()
+        self.assertEqual(order, ["guide start", "guide end", "welcome"])
+        self.assertFalse(window.unattended_open)
+
+    def test_tray_message_for_a_made_entry_carries_the_picture(self):
+        import mainwindow
+        from unittest import mock
+        from PySide6.QtGui import QIcon, QPixmap
+        from vault import MemoryVault
+        path = os.path.join(self.dir, "pic.png")
+        pix = QPixmap(40, 20)
+        pix.fill()
+        pix.save(path)
+        window = mainwindow.MainWindow(self.store, MemoryVault(), background=False)
+        window.tray = mock.Mock()
+        made = {"kind": "youtube", "status": "created", "title": "Sunday", "picture": path}
+        window.worked([made], None)
+        args = window.tray.showMessage.call_args[0]
+        self.assertEqual(args[0], "Stream scheduled")
+        self.assertIsInstance(args[2], QIcon)
+        self.assertFalse(args[2].isNull())
+        window.tray.reset_mock()
+        window.worked([dict(made, picture=os.path.join(self.dir, "gone.png"))], None)
+        args = window.tray.showMessage.call_args[0]
+        self.assertEqual(args[2], mainwindow.QSystemTrayIcon.Information)
+
     def test_window_shows_it_once_only_when_visible_and_in_the_background(self):
         import mainwindow
         from unittest import mock

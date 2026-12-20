@@ -8,7 +8,7 @@ import os
 from datetime import datetime
 
 from PySide6.QtCore import QStandardPaths, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QMainWindow, QMenu, QScrollArea, QStackedWidget, QSystemTrayIcon,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -1057,6 +1057,8 @@ class MainWindow(QMainWindow):
         self.told_tray = False
         self.told_version = ""
         self.welcome_wanted = background and should_welcome(store)
+        self.unattended_open = False
+        self.welcome_pending = False
         self.setWindowTitle(paths.APP_NAME)
         self.resize(1120, 740)
         self.setMinimumSize(900, 600)
@@ -1231,23 +1233,36 @@ class MainWindow(QMainWindow):
                                       f"{first['title']} ({first['destination_name']}): {first['note']}" if first
                                       else str(error), QSystemTrayIcon.Warning)
             else:
-                self.tray.showMessage("Stream scheduled", f"{made[0]['title']} is scheduled on " + " and ".join(
-                    sorted({KIND_NAMES.get(e['kind'], e['kind']) for e in made})) + ".", QSystemTrayIcon.Information)
+                text = f"{made[0]['title']} is scheduled on " + " and ".join(
+                    sorted({KIND_NAMES.get(e['kind'], e['kind']) for e in made})) + "."
+                picture = QPixmap(engine.picture_file(made[0].get("picture")))   # null when none or unreadable
+                if picture.isNull():
+                    self.tray.showMessage("Stream scheduled", text, QSystemTrayIcon.Information)
+                else:
+                    self.tray.showMessage("Stream scheduled", text,
+                                          QIcon(picture.scaledToWidth(256, Qt.SmoothTransformation)), 10000)
 
     # ---- window and tray ----
     def open_unattended(self):
         """Settings → Unattended PC, and its guide (also from the installer's last page)."""
-        self.open_window()
-        self.show_page([p[0] for p in self.PAGES].index("settings"))
-        if not winsetup.supported():
-            ui.tell(self, "Unattended PC", "Running unattended is set up on Windows only.")
-            return
-        wizard = UnattendedWizard(self, self.store, self.vault)
-        if wizard.exec():
-            notes = wizard.destination["notes"]
-            ui.tell(self, "Unattended PC", "Automatic sign-in is on. Restart the computer to try it: it should "
-                                           "sign in and lock by itself." + ("\n\n" + "\n".join(notes) if notes else ""))
-        self.refresh()
+        self.unattended_open = True   # the welcome waits until this is closed
+        try:
+            self.open_window()
+            self.show_page([p[0] for p in self.PAGES].index("settings"))
+            if not winsetup.supported():
+                ui.tell(self, "Unattended PC", "Running unattended is set up on Windows only.")
+                return
+            wizard = UnattendedWizard(self, self.store, self.vault)
+            if wizard.exec():
+                notes = wizard.destination["notes"]
+                ui.tell(self, "Unattended PC", "Automatic sign-in is on. Restart the computer to try it: it should "
+                                               "sign in and lock by itself." + ("\n\n" + "\n".join(notes) if notes else ""))
+            self.refresh()
+        finally:
+            self.unattended_open = False
+            if self.welcome_pending:
+                self.welcome_pending = False
+                QTimer.singleShot(0, self.welcome)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1256,6 +1271,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.welcome)
 
     def welcome(self):
+        if self.unattended_open:   # one dialog at a time: after the Unattended PC guide closes
+            self.welcome_pending = True
+            return
         if not should_welcome(self.store):
             return
         dialog = churchui.WelcomeDialog(self, self.store, self.connect_youtube)
