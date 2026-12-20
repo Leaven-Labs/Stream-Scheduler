@@ -3,8 +3,9 @@ a YouTube channel's options, and the About box."""
 import os
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import QDate, Qt, QTime
-from PySide6.QtWidgets import (QComboBox, QDateEdit, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit,
+from PySide6.QtCore import QDate, Qt, QTime, Signal
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QComboBox, QDateEdit, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QScrollArea, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
 
 import engine
@@ -36,14 +37,20 @@ def pad(spin):
         inner.setTextMargins(8, 0, 0, 0)
 
 
-def variable_row(target):
-    """Buttons that put {date} and the others where the cursor is in `target`."""
+def variable_row(target, church=False):
+    """Buttons that put {date} and the others where the cursor is in `target`. `church` adds {season} and
+    {feast}, for when a tradition is set."""
     tips = {"series": "The series' name, from the schedule", "note": "A note typed for one single stream (Edit, "
             "on the Upcoming page)", "number": "Which stream of the series it is: 2. Needs a first date.",
-            "nth": "The same as a word: 2nd. Needs a first date."}
+            "nth": "The same as a word: 2nd. Needs a first date.",
+            "season": "The season of the church year, e.g. Advent",
+            "feast": "The day's name, e.g. Third Sunday in Advent, or Good Friday"}
     both = QVBoxLayout()
     both.setSpacing(5)
-    for lead, names in (("Insert:", titles.VARIABLES), ("Series:", titles.MORE_VARIABLES)):
+    rows = [("Insert:", titles.VARIABLES), ("Series:", titles.MORE_VARIABLES)]
+    if church:
+        rows.append(("Church:", titles.CHURCH_VARIABLES))
+    for lead, names in rows:
         row = QHBoxLayout()
         row.setSpacing(6)
         head = ui.label(lead, "small")
@@ -86,6 +93,8 @@ class OptionalDate(QWidget):
 class ThumbnailPicker(QWidget):
     """Choose a picture file for the thumbnail, or none. `path` is the choice ("" for none)."""
 
+    changed = Signal()
+
     def __init__(self, path, none_text="None: YouTube's own picture"):
         super().__init__()
         self.path, self.none_text = path or "", none_text
@@ -108,6 +117,7 @@ class ThumbnailPicker(QWidget):
         self.name.setText(problem or os.path.basename(path) or self.none_text)
         self.name.setToolTip(path)
         self.clear_button.setVisible(bool(path))
+        self.changed.emit()
 
     def choose(self):
         path, _ = QFileDialog.getOpenFileName(self, "Thumbnail", os.path.dirname(self.path),
@@ -238,6 +248,17 @@ class ScheduleDialog(QDialog):
         tube.addWidget(ui.toggle_row(self.auto_stop, "End automatically when OBS stops"))
         tube.addWidget(ui.label("Unless you change them here, these follow the channel's Options on the "
                                 "Destinations page.", "small", wrap=True))
+        has_tradition = bool(self.tradition())
+        self.church = ui.Switch(has_tradition and (s["follow_church_year"] if "follow_church_year" in s else not schedule))
+        self.church.setEnabled(has_tradition)
+        self.church_line = ui.label(
+            "Uses the picture of the season or feast day of each service, from Settings \u2192 Church year. "
+            "This schedule's thumbnail is used when there is none." if has_tradition
+            else "Choose your church's calendar in Settings first.", "small", wrap=True)
+        church_box = QVBoxLayout()
+        church_box.setSpacing(5)
+        church_box.addWidget(ui.toggle_row(self.church, "Follow the church year"))
+        church_box.addWidget(self.church_line)
         self.date_format = QComboBox()
         sample = datetime(2027, 11, 15)
         for key in titles.DATE_FORMATS:
@@ -341,11 +362,11 @@ class ScheduleDialog(QDialog):
         title_box = QVBoxLayout()
         title_box.setSpacing(5)
         title_box.addWidget(self.title)
-        title_box.addLayout(variable_row(self.title))
+        title_box.addLayout(variable_row(self.title, bool(self.tradition())))
         rows = [("Name", self.name), ("Repeats", when_box), ("Stream time", self.time),
                 ("Create it", made), ("Title", title_box), ("Date written as", self.date_format),
                 ("Series", self.series), ("Description", self.description), ("Thumbnail", self.thumbnail),
-                ("On YouTube", tube), ("Send to", dest_row), ("OBS", obs_box)]
+                ("Church year", church_box), ("On YouTube", tube), ("Send to", dest_row), ("OBS", obs_box)]
         for i, (text, thing) in enumerate(rows):
             grid.addWidget(ui.label(text, "strong"), i, 0, Qt.AlignTop)
             if isinstance(thing, QWidget):
@@ -376,9 +397,12 @@ class ScheduleDialog(QDialog):
             signal.connect(self.update_preview)
         self.show_kind()
 
+    def tradition(self):
+        return (self.store.settings.get("church_year") or {}).get("tradition", "")
+
     def value(self):
         s = dict(self.schedule)
-        s.update(name=self.name.text().strip(), weekdays=[i for i, b in enumerate(self.days) if b.isChecked()],
+        s.update(follow_church_year=self.church.isChecked(), name=self.name.text().strip(), weekdays=[i for i, b in enumerate(self.days) if b.isChecked()],
                  time=self.time.time().toString("HH:mm"), lead_days=self.lead.value(),
                  create_time=self.create_time.time().toString("HH:mm"), title=self.title.text().strip(),
                  date_format=self.date_format.currentData(), description=self.description.toPlainText().strip(),
@@ -493,7 +517,9 @@ class OverrideDialog(QDialog):
     def __init__(self, parent, store, item):
         super().__init__(parent)
         self.item = item
+        self.store = store
         schedule = item["schedule"]
+        self.has_tradition = (store.settings.get("church_year") or {}).get("tradition", "")
         over = schedule.get("overrides", {}).get(item["date"], {})
         self.result = dict(over)
         self.setWindowTitle("Edit this stream")
@@ -520,7 +546,7 @@ class OverrideDialog(QDialog):
                                           else schedule.get("description", ""))
         col.addWidget(ui.label("Title", "strong"))
         col.addWidget(self.title)
-        col.addLayout(variable_row(self.title))
+        col.addLayout(variable_row(self.title, bool(self.has_tradition)))
         col.addWidget(ui.label("Description", "strong"))
         col.addWidget(self.description, 1)
         self.note = QLineEdit(over.get("note", ""))
@@ -530,10 +556,43 @@ class OverrideDialog(QDialog):
         self.thumbnail = ThumbnailPicker(over.get("thumbnail", ""), "The schedule's own")
         col.addWidget(ui.label("Thumbnail for this stream", "strong"))
         col.addWidget(self.thumbnail)
+        self.church = ui.Switch(engine.follows_church_year(schedule, item["date"]))
+        self.church_line = ui.label("", "small", wrap=True)
+        self.church_box = QWidget()
+        church_col = QVBoxLayout(self.church_box)
+        church_col.setContentsMargins(0, 0, 0, 0)
+        church_col.setSpacing(5)
+        church_col.addWidget(ui.toggle_row(self.church, "Follow the church year for this stream"))
+        church_col.addWidget(self.church_line)
+        self.church_box.setVisible(bool(self.has_tradition))
+        col.addWidget(self.church_box)
+        self.church.toggled.connect(self.show_church)
+        self.time.timeChanged.connect(self.show_church)
+        self.thumbnail.changed.connect(self.show_church)
+        self.show_church()
         bar = bottom_bar(self, "Save for this stream", self.save)
-        if any(over.get(k) for k in ("title", "time", "note", "thumbnail")) or "description" in over:
+        if any(over.get(k) for k in ("title", "time", "note", "thumbnail")) or "description" in over \
+                or "church_year" in over:
             bar.insertWidget(0, ui.button("Use the schedule's own again", clicked=self.reset))
         col.addLayout(bar)
+
+    def show_church(self, *_):
+        """Say what picture this stream would get with the switch as it is now."""
+        if not self.has_tradition:
+            return
+        schedule = self.item["schedule"]
+        key = self.item["date"]
+        over = dict(schedule.get("overrides", {}).get(key, {}), church_year=self.church.isChecked())
+        if self.thumbnail.path:
+            over["thumbnail"] = self.thumbnail.path
+        else:
+            over.pop("thumbnail", None)
+        trial = dict(schedule, overrides=dict(schedule.get("overrides", {}), **{key: over}))
+        when = datetime.combine(self.item["when"].date(), recurrence.parse_time(self.time.time().toString("HH:mm")))
+        picture = engine.picture_for(self.store, trial, when)
+        day = picture["day"]
+        self.church_line.setText(f"{day['name'] or day['season_name']} \u00b7 {picture['why']}" if day
+                                 else picture["why"])
 
     def reset(self):
         self.result = {k: v for k, v in self.result.items() if k == "skip"}
@@ -558,6 +617,8 @@ class OverrideDialog(QDialog):
             self.result.update(title=title, description=description)
         if at != schedule["time"]:
             self.result["time"] = at
+        if self.has_tradition and self.church.isChecked() != bool(schedule.get("follow_church_year", False)):
+            self.result["church_year"] = self.church.isChecked()
         if self.note.text().strip():
             self.result["note"] = self.note.text().strip()
         if self.thumbnail.path:
@@ -609,6 +670,12 @@ class PreviewDialog(QDialog):
                 box.addSpacing(4)
                 box.addWidget(ui.rule())
                 box.addWidget(ui.label(f"{KIND_NAMES[dest['kind']]} · {dest['name']}", "strong"))
+                if dest["kind"] == "youtube" and stream.get("picture"):
+                    pixmap = QPixmap(stream["picture"])
+                    if not pixmap.isNull():
+                        shown = QLabel()
+                        shown.setPixmap(pixmap.scaled(160, 90, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                        box.addWidget(shown, 0, Qt.AlignLeft)
                 lines = QGridLayout()
                 lines.setHorizontalSpacing(14)
                 lines.setVerticalSpacing(3)

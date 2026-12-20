@@ -8,6 +8,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QImage
 
 import churchui
+import dialogs
+import engine
 import pictures
 import ui
 from store import Store
@@ -197,3 +199,111 @@ class ChurchUiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChurchDialogsTest(ChurchUiTest):
+    """Schedule window, stream window and preview."""
+
+    def tradition(self, name="lutheran3"):
+        self.church()["tradition"] = name
+
+    def item(self, schedule, when=None):
+        from datetime import datetime
+        import recurrence
+        when = when or datetime(2031, 12, 7, 10, 0)   # Second Sunday in Advent
+        return {"schedule": schedule, "when": when, "date": recurrence.date_key(when), "targets": [],
+                "church": None, "picture_why": ""}
+
+    def schedule(self, **more):
+        return {"id": "s1", "name": "Sunday Service", "enabled": True, "weekdays": [6], "time": "10:00",
+                "lead_days": 1, "create_time": "09:00", "title": "Sunday - {date}", "description": "",
+                "date_format": "long", "destinations": [], "overrides": {}, **more}
+
+    def test_new_schedule_follows_when_tradition_set(self):
+        self.tradition()
+        self.assertTrue(dialogs.ScheduleDialog(None, self.store).value()["follow_church_year"])
+
+    def test_new_schedule_without_tradition_is_off_and_disabled(self):
+        dialog = dialogs.ScheduleDialog(None, self.store)
+        self.assertFalse(dialog.value()["follow_church_year"])
+        self.assertFalse(dialog.church.isEnabled())
+        self.assertEqual(dialog.church_line.text(), "Choose your church's calendar in Settings first.")
+
+    def test_existing_schedule_keeps_off(self):
+        self.tradition()
+        dialog = dialogs.ScheduleDialog(None, self.store, self.schedule())
+        self.assertFalse(dialog.value()["follow_church_year"])
+        self.assertTrue(dialog.church.isEnabled())
+        self.assertIn("Uses the picture of the season or feast day", dialog.church_line.text())
+
+    def test_existing_schedule_on_keeps_on(self):
+        self.tradition()
+        dialog = dialogs.ScheduleDialog(None, self.store, self.schedule(follow_church_year=True))
+        self.assertTrue(dialog.value()["follow_church_year"])
+
+    def test_stream_switch_saved_only_when_different(self):
+        self.tradition()
+        dialog = dialogs.OverrideDialog(None, self.store, self.item(self.schedule(follow_church_year=True)))
+        self.assertTrue(dialog.church.isChecked())
+        dialog.save()
+        self.assertNotIn("church_year", dialog.result)
+        dialog = dialogs.OverrideDialog(None, self.store, self.item(self.schedule(follow_church_year=True)))
+        dialog.church.setChecked(False)
+        dialog.save()
+        self.assertIs(dialog.result["church_year"], False)
+
+    def test_stream_switch_on_for_schedule_that_is_off(self):
+        self.tradition()
+        dialog = dialogs.OverrideDialog(None, self.store, self.item(self.schedule()))
+        self.assertFalse(dialog.church.isChecked())
+        dialog.church.setChecked(True)
+        dialog.save()
+        self.assertIs(dialog.result["church_year"], True)
+
+    def test_stream_line_follows_the_switch(self):
+        self.tradition()
+        self.church()["thumbnails"] = {}
+        dialog = dialogs.OverrideDialog(None, self.store, self.item(self.schedule()))
+        off = dialog.church_line.text()
+        dialog.church.setChecked(True)
+        on = dialog.church_line.text()
+        self.assertIn("Advent", on)
+        self.assertIn("·", on)
+        self.assertNotEqual(off, on)
+
+    def test_stream_without_tradition_hides_switch(self):
+        dialog = dialogs.OverrideDialog(None, self.store, self.item(self.schedule()))
+        dialog.show()
+        self.assertFalse(dialog.church.isVisible())
+        self.assertFalse(dialog.church_line.isVisible())
+        dialog.save()
+        self.assertNotIn("church_year", dialog.result)
+
+    def test_reset_button_shows_for_church_override(self):
+        self.tradition()
+        schedule = self.schedule(overrides={"2031-12-07": {"church_year": True}})
+        dialog = dialogs.OverrideDialog(None, self.store, self.item(schedule))
+        self.assertTrue(any(b.text() == "Use the schedule's own again" for b in dialog.findChildren(type(ui.button("x")))))
+
+    def test_variable_buttons_church_row(self):
+        def names(church):
+            holder = dialogs.QLineEdit()
+            layout = dialogs.variable_row(holder, church)
+            box = dialogs.QWidget()
+            box.setLayout(layout)
+            return [b.text() for b in box.findChildren(type(ui.button("x")))]
+        self.assertNotIn("{season}", names(False))
+        self.assertEqual(names(True)[-2:], ["{season}", "{feast}"])
+
+    def test_preview_shows_picture_only_when_it_loads(self):
+        from PySide6.QtWidgets import QLabel
+        self.tradition()
+        self.youtube("yt")
+        schedule = self.schedule(destinations=["yt"], thumbnail=self.png(1280, 720))
+        dialog = dialogs.PreviewDialog(None, self.store, schedule)
+        pics = [l for l in dialog.findChildren(QLabel) if l.pixmap() is not None and not l.pixmap().isNull()]
+        self.assertTrue(pics)
+        self.assertLessEqual(pics[0].pixmap().width(), 160)
+        schedule = self.schedule(destinations=["yt"], thumbnail=os.path.join(self.src, "gone.png"))
+        dialog = dialogs.PreviewDialog(None, self.store, schedule)
+        self.assertFalse([l for l in dialog.findChildren(QLabel) if l.pixmap() is not None and not l.pixmap().isNull()])
