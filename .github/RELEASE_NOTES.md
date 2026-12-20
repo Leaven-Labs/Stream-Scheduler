@@ -1,10 +1,21 @@
-The tenth alpha of Stream Scheduler: it schedules your YouTube live streams by itself, with the date
+The eleventh alpha of Stream Scheduler: it schedules your YouTube live streams by itself, with the date
 of each stream in the title, shows the coming stream on your website, and tells you when one needs you.
 
-> **Alpha.** YouTube scheduling and the Wix website update are confirmed on a real channel and site.
-> Everything new in 0.0.9 and 0.0.8, and everything under "New in 0.0.5" that talks to another service,
+> **Alpha.** YouTube scheduling, the Wix website update and church year thumbnails are confirmed on a real
+> channel and site.
+> Everything new since 0.0.8, and everything under "New in 0.0.5" that talks to another service,
 > passed its automated tests but is **not yet confirmed on a real channel, with a real OBS, on a real
 > Windows PC or on real accounts**. Try each one once before relying on it.
+
+## New in 0.0.10
+
+**Fixed**
+
+- **Adding church year pictures could crash the app.** If the app's once-a-minute check finished while the
+  file window was open, the Settings page was redrawn underneath it, and choosing the picture then failed
+  or closed the app. Choosing a picture now works whenever the check runs.
+- **The Settings page no longer redraws every minute,** which folded the feast-day rows and jumped back to
+  the top while you were working in it.
 
 ## New in 0.0.9
 
@@ -37,8 +48,9 @@ of each stream in the title, shows the coming stream on your website, and tells 
 - After installing, the welcome window waits until the Unattended PC guide is closed, and starting that
   guide again while it is open brings the open one forward.
 
-The church year pictures, the channel banner and the pictures in alerts passed the automated tests but are
-**not yet confirmed on a real channel or real alert accounts**. Try them once before relying on them.
+Church year thumbnails are confirmed on a real channel. The channel banner and the pictures in alerts
+passed the automated tests but are **not yet confirmed on a real channel or real alert accounts**. Try them
+once before relying on them.
 
 ## New in 0.0.8
 
