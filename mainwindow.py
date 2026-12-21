@@ -358,6 +358,9 @@ class SchedulesPage(Page):
             switch.toggled.connect(lambda on, s=s: self.enable(s, on))
             row.addWidget(switch, 0, Qt.AlignTop)
             row.addWidget(ui.button("Edit", "mini", lambda _=False, s=s: self.edit(s)), 0, Qt.AlignTop)
+            row.addWidget(ui.button("Copy", "mini", lambda _=False, s=s: self.copy(s),
+                                    "A new schedule like this one, e.g. next year's service on another date. "
+                                    "Nothing is saved until you press Save."), 0, Qt.AlignTop)
             delete = ui.button("Delete", "mini", lambda _=False, s=s: self.delete(s))
             row.addWidget(delete, 0, Qt.AlignTop)
             self.col.addWidget(card)
@@ -367,8 +370,8 @@ class SchedulesPage(Page):
         self.store.save()
         self.window_.side_status()
 
-    def edit(self, schedule):
-        dialog = ScheduleDialog(self, self.store, schedule)
+    def edit(self, schedule, copy_of=None):
+        dialog = ScheduleDialog(self, self.store, schedule, copy_of=copy_of)
         if dialog.exec():
             if schedule:
                 self.store.schedules[self.store.schedules.index(schedule)] = dialog.schedule
@@ -377,6 +380,10 @@ class SchedulesPage(Page):
             self.store.save()
             self.refresh()
             self.window_.side_status()
+
+    def copy(self, schedule):
+        """Open a copy of a schedule as a new one; it is added only if the user saves it."""
+        self.edit(None, copy_of=schedule)
 
     def delete(self, schedule):
         if not ui.ask(self, "Delete schedule", f"Delete “{schedule['name']}”?"):

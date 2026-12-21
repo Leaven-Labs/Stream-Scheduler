@@ -1,5 +1,6 @@
 """The smaller windows: a schedule, the words of one single stream, a preview of what would be sent,
 a YouTube channel's options, and the About box."""
+import copy
 import os
 from datetime import datetime, timedelta
 
@@ -136,18 +137,24 @@ def bottom_bar(dialog, ok_text, on_ok):
 
 
 class ScheduleDialog(QDialog):
-    """Make or change a schedule. After accept(), `schedule` is the result (not yet saved)."""
+    """Make or change a schedule. After accept(), `schedule` is the result (not yet saved). With `copy_of`, a
+    new schedule starts as a copy of that one (a new id, its own streams, none of the original's one-date
+    changes), to be saved only if the user saves it."""
 
-    def __init__(self, parent, store, schedule=None):
+    def __init__(self, parent, store, schedule=None, copy_of=None):
         super().__init__(parent)
         self.store = store
         self.clock = store.settings.get("clock", "12")
-        self.schedule = dict(schedule) if schedule else {
+        if copy_of:
+            schedule = None
+            copied = copy.deepcopy(copy_of)
+            copied.update(id=new_id(), name=f"{copy_of.get('name', '')} (copy)".strip(), overrides={})
+        self.schedule = dict(schedule) if schedule else copied if copy_of else {
             "id": new_id(), "name": "", "enabled": True, "weekdays": [6], "time": "08:00", "lead_days": 1,
             "create_time": "09:00", "title": "Sunday Service - {date}", "description": "", "date_format": "long",
             "destinations": [d["id"] for d in store.destinations if d["kind"] in engine.ENABLED], "overrides": {}}
         s = self.schedule
-        self.setWindowTitle("Edit schedule" if schedule else "New schedule")
+        self.setWindowTitle("Edit schedule" if schedule else "Copy of schedule" if copy_of else "New schedule")
         self.resize(780, 760)
         col = QVBoxLayout(self)
         col.setContentsMargins(26, 22, 18, 18)
@@ -203,6 +210,8 @@ class ScheduleDialog(QDialog):
 
         def show_kind(*_):
             once = self.repeat.buttons["once"].isChecked()
+            if getattr(self, "church_auto", False) and self.church.isEnabled():
+                self.church.setChecked(not once)   # until the user chooses: weekly follows, one-time does not
             days_box.setVisible(not once)
             self.starts.setVisible(not once)
             self.until.setVisible(not once)
@@ -249,8 +258,13 @@ class ScheduleDialog(QDialog):
         tube.addWidget(ui.label("Unless you change them here, these follow the channel's Options on the "
                                 "Destinations page.", "small", wrap=True))
         has_tradition = bool(self.tradition())
-        self.church = ui.Switch(has_tradition and (s["follow_church_year"] if "follow_church_year" in s else not schedule))
+        # A new schedule follows the church year when it repeats weekly. A one-time one (a Thanksgiving Eve
+        # service, say) uses its own thumbnail unless the user switches this on. A choice made here is kept.
+        self.church_auto = not schedule and not copy_of
+        self.church = ui.Switch(has_tradition and (s["follow_church_year"] if "follow_church_year" in s
+                                                   else self.church_auto and not s.get("once")))
         self.church.setEnabled(has_tradition)
+        self.church.clicked.connect(self.church_chosen)
         self.church_line = ui.label(
             "Uses the picture of the season or feast day of each service, from Settings \u2192 Church year. "
             "This schedule's thumbnail is used when there is none." if has_tradition
@@ -399,6 +413,10 @@ class ScheduleDialog(QDialog):
 
     def tradition(self):
         return (self.store.settings.get("church_year") or {}).get("tradition", "")
+
+    def church_chosen(self, *_):
+        """The user flipped "Follow the church year": from now on the kind of schedule no longer changes it."""
+        self.church_auto = False
 
     def value(self):
         s = dict(self.schedule)
