@@ -1,4 +1,4 @@
-The eleventh alpha of Stream Scheduler: it schedules your YouTube live streams by itself, with the date
+The twelfth alpha of Stream Scheduler: it schedules your YouTube live streams by itself, with the date
 of each stream in the title, shows the coming stream on your website, and tells you when one needs you.
 
 > **Alpha.** YouTube scheduling, the Wix website update and church year thumbnails are confirmed on a real
@@ -6,6 +6,15 @@ of each stream in the title, shows the coming stream on your website, and tells 
 > Everything new since 0.0.8, and everything under "New in 0.0.5" that talks to another service,
 > passed its automated tests but is **not yet confirmed on a real channel, with a real OBS, on a real
 > Windows PC or on real accounts**. Try each one once before relying on it.
+
+## New in 0.0.11
+
+- **Copy a schedule.** *Copy* on the Schedules page opens a new schedule like the one you copied, for
+  example next year's Thanksgiving Eve service on its new date. Nothing is saved until you press Save, and
+  the original's changes to single dates are not copied.
+- **One-time schedules use their own thumbnail.** A new one-time schedule starts with "Follow the church
+  year" off, so a special service (Thanksgiving Eve, an anniversary) shows the picture you chose for it, not
+  the season's. A new weekly schedule still starts with it on, and the switch stays as you set it.
 
 ## New in 0.0.10
 

@@ -246,6 +246,60 @@ class ChurchDialogsTest(ChurchUiTest):
         self.tradition()
         self.assertTrue(dialogs.ScheduleDialog(None, self.store).value()["follow_church_year"])
 
+    def test_a_new_one_time_schedule_does_not_follow_the_church_year(self):
+        self.tradition()
+        dialog = dialogs.ScheduleDialog(None, self.store)
+        dialog.repeat.buttons["once"].click()
+        self.assertFalse(dialog.value()["follow_church_year"])   # its own thumbnail wins, e.g. Thanksgiving Eve
+        dialog.repeat.buttons["weekly"].click()
+        self.assertTrue(dialog.value()["follow_church_year"])
+
+    def test_the_users_own_choice_is_kept_when_the_kind_changes(self):
+        self.tradition()
+        dialog = dialogs.ScheduleDialog(None, self.store)
+        dialog.repeat.buttons["once"].click()
+        dialog.church.click()                 # the user wants it on for this one-time stream
+        dialog.repeat.buttons["weekly"].click()
+        dialog.repeat.buttons["once"].click()
+        self.assertTrue(dialog.value()["follow_church_year"])
+
+    def test_an_existing_schedule_keeps_its_choice_when_the_kind_changes(self):
+        self.tradition()
+        dialog = dialogs.ScheduleDialog(None, self.store, self.schedule(follow_church_year=True))
+        dialog.repeat.buttons["once"].click()
+        self.assertTrue(dialog.value()["follow_church_year"])
+
+    def test_copy_opens_a_new_schedule_and_saves_only_when_accepted(self):
+        import mainwindow
+        from unittest import mock
+        from vault import MemoryVault
+        original = self.schedule(once="2026-11-25", weekdays=[], follow_church_year=False, thumbnail="/x/thanks.png",
+                                 overrides={"2026-11-25": {"note": "with choir"}})
+        self.store.schedules.append(original)
+        window = mainwindow.MainWindow(self.store, MemoryVault(), background=False)
+        page = window.pages[[p[0] for p in window.PAGES].index("schedules")]
+        opened = []
+
+        def run(dialog, accept):
+            opened.append(dialog)
+            return accept
+
+        with mock.patch.object(dialogs.ScheduleDialog, "exec", lambda d: run(d, 0)):
+            page.copy(original)
+        self.assertEqual(len(self.store.schedules), 1)          # cancelled: nothing saved
+        copy = opened[0].schedule
+        self.assertEqual(opened[0].windowTitle(), "Copy of schedule")
+        self.assertNotEqual(copy["id"], original["id"])
+        self.assertEqual(copy["name"], "Sunday Service (copy)")
+        self.assertEqual(copy["overrides"], {})
+        self.assertEqual((copy["thumbnail"], copy["follow_church_year"], copy["once"]),
+                         ("/x/thanks.png", False, "2026-11-25"))
+        with mock.patch.object(dialogs.ScheduleDialog, "exec", lambda d: run(d, 1)):
+            page.copy(original)
+        self.assertEqual(len(self.store.schedules), 2)
+        self.assertEqual(self.store.schedules[0], original)     # the original is untouched
+        self.assertNotEqual(self.store.schedules[1]["id"], original["id"])
+
     def test_new_schedule_without_tradition_is_off_and_disabled(self):
         dialog = dialogs.ScheduleDialog(None, self.store)
         self.assertFalse(dialog.value()["follow_church_year"])
