@@ -3,7 +3,7 @@
 <p align="center">Schedules your weekly live streams on <b>YouTube</b> by itself, with the date of each<br>
 stream already in the title, shows the coming stream on your website, and tells you when one needs you.</p>
 
-> **v0.0.10 alpha.** YouTube scheduling and the Wix website update are confirmed on a real channel and
+> **v0.0.11 alpha.** YouTube scheduling and the Wix website update are confirmed on a real channel and
 > site. New in 0.0.8, **not yet tried with a real OBS or on a real Windows PC**: OBS checked (and
 > opened) before each service, and the optional Unattended PC settings on Windows. The look of 0.0.7
 > is not yet seen on a real Windows PC or Mac. New since 0.0.5 and **not yet confirmed on real accounts**: alerts (email, Discord, Slack,
@@ -23,7 +23,8 @@ stream already in the title, shows the coming stream on your website, and tells 
   title and the description, with a choice of date formats.
 - **One-time streams and series.** A schedule can be for a single date, such as Christmas Eve, or
   have a first and a last date, such as Wednesdays in Lent. `{series}`, `{number}` and `{nth}` write
-  "Lent, week 2" by themselves.
+  "Lent, week 2" by themselves. *Copy* makes a new schedule from an existing one, such as next
+  year's Thanksgiving Eve service.
 - **Change one stream.** Give a single date another title, description, start time or thumbnail, a
   note (`{note}`), or skip it, without touching the schedule. If the stream already exists, it is
   changed on YouTube and the website. *Cancel* deletes a stream from YouTube.
