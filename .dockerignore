@@ -10,4 +10,6 @@ dist
 .env.*
 *.secret
 config.json
+config.json.*
+logs
 app.lock

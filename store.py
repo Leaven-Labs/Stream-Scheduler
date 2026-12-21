@@ -11,6 +11,7 @@ import secrets
 import threading
 from datetime import datetime
 
+import applog
 import paths
 import pictures
 
@@ -29,16 +30,47 @@ class Store:
         self.path = path or os.path.join(paths.data_dir(), "config.json")
         self.lock = threading.RLock()
         self.data = {}
+        self.recovered = ""   # "copy" or "empty" when the settings file was damaged at this start
         self.load()
 
     def load(self):
         with self.lock:
             try:
-                with open(self.path, encoding="utf-8") as fh:
-                    data = json.load(fh)
+                self.data = self._read(self.path)
             except FileNotFoundError:
-                data = {}
-            self.data = self._whole(data, self.path)
+                self.data = self._whole({}, self.path)
+            except ValueError as exc:   # damaged, for example by a power cut
+                self._recover(exc)
+
+    def _read(self, path):
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        try:
+            return self._whole(data, path)
+        except (AttributeError, TypeError):   # a part of it has another shape
+            raise ValueError(f"{path} is not a settings file") from None
+
+    def _recover(self, why):
+        """Set the damaged file aside and go on with the copy that save() keeps, or else with nothing."""
+        aside = f"{self.path}.damaged-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        os.replace(self.path, aside)
+        try:
+            self.data, self.recovered = self._read(self.path + ".bak"), "copy"
+        except (OSError, ValueError):
+            self.data, self.recovered = self._whole({}, self.path), "empty"
+        applog.LOG.error("The settings file was damaged (%s); went on with: %s", why, self.recovered)
+        self.save()
+
+    def recovery_text(self):
+        """What to tell the user after a start with a damaged settings file ("" when all was well)."""
+        if not self.recovered:
+            return ""
+        return ("The settings file was damaged, for example by a power cut. " + (
+            "The app went on with its own copy, so your schedules and destinations are here. Look at the Upcoming "
+            "page to see that all is right." if self.recovered == "copy" else
+            "There was no good copy, so the app starts empty. If you have a backup, use Settings \u2192 Restore. "
+            "Streams that are already on YouTube stay there; without a backup the app does not know about them.")
+            + "\n\nThe damaged file was kept in the settings folder.")
 
     @staticmethod
     def _whole(data, where):
@@ -84,13 +116,18 @@ class Store:
             return pictures.missing(self.data["settings"])
 
     def save(self):
-        """Write to a new file, then swap it in: a crash never leaves half a file."""
+        """Write to a new file, then swap it in: a crash never leaves half a file. The same again as a copy,
+        for a start that finds the file damaged all the same (_recover)."""
         with self.lock:
-            tmp = self.path + ".tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(self.data, fh, indent=2, ensure_ascii=False)
-            os.replace(tmp, self.path)
+            text = json.dumps(self.data, indent=2, ensure_ascii=False)
+            for path in (self.path, self.path + ".bak"):
+                tmp = path + ".tmp"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                    fh.flush()
+                    os.fsync(fh.fileno())   # on the disk before the swap: a power cut must not leave it empty
+                os.replace(tmp, path)
 
     settings = property(lambda self: self.data["settings"])
     destinations = property(lambda self: self.data["destinations"])

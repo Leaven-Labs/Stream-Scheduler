@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFile
                                QHeaderView, QMainWindow, QMenu, QScrollArea, QStackedWidget, QSystemTrayIcon,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
+import applog
 import autostart
 import churchui
 import engine
@@ -173,11 +174,14 @@ class UpcomingPage(Page):
         mid.setSpacing(5)
         title = ui.label(item["title"] or "(no title)", "big", wrap=True)
         mid.addWidget(title)
-        missing = [d for d, e in item["targets"] if not (e and e["status"] == "created")]
+        missing = [d for d, e in item["targets"] if not (e and (e["status"] == "created" or e.get("turn")))]
+        unsent = any(e and e.get("unsent") for _, e in item["targets"])
         if skipped:
             state = "Skipped: will not be created"
         elif not item["targets"]:
             state = "No destination chosen"
+        elif unsent:
+            state = "Scheduled, but a change is not sent yet"
         elif not missing:
             state = "Scheduled everywhere"
         elif item["create_at"] <= now:
@@ -209,7 +213,8 @@ class UpcomingPage(Page):
                 chips.addWidget(ui.chip(f"✓  {name} · {done_word}", "ok", "Open it in the browser" if url else "",
                                         (lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u))) if url else None))
             elif entry and entry.get("waiting"):
-                chips.addWidget(ui.chip(f"{name} · Waiting for YouTube", "warn", entry.get("note", "")))
+                chips.addWidget(ui.chip(f"{name} · Next in line", "", entry.get("note", "")) if entry.get("turn") else
+                                ui.chip(f"{name} · Waiting for YouTube", "warn", entry.get("note", "")))
             elif entry and entry["status"] == "failed":
                 chips.addWidget(ui.chip(f"{name} · Failed", "no", entry.get("note", "")))
             else:
@@ -220,7 +225,8 @@ class UpcomingPage(Page):
             if entry and not skipped and not entry.get("waiting") and entry["status"] != "deleted" and (
                     entry["status"] == "failed" or entry.get("note")):
                 mid.addWidget(ui.label(f"{KIND_NAMES[dest['kind']]}: {entry['note']}",
-                                       "error" if entry["status"] == "failed" else "small", wrap=True))
+                                       "error" if entry["status"] == "failed" or entry.get("unsent") else "small",
+                                       wrap=True))
         encoder = self.store.encoder(item["schedule"].get("encoder_id"))
         if encoder and not skipped:
             mid.addWidget(self.obs_line(item, encoder))
@@ -280,11 +286,17 @@ class UpcomingPage(Page):
             else:
                 overrides.pop(item["date"], None)
             self.store.save()
-            fresh = engine.find(self.store, item["schedule"]["id"], item["date"])
-            if dialog.exists and fresh:   # it is on the platforms already: change it there too
-                self.window_.work(lambda: engine.sync(self.store, self.vault, fresh))
-            else:
-                self.refresh()
+            self.refresh()
+            # it is on the platforms already, or is being created with the old words right now: change it there
+            if dialog.exists or self.window_.busy:
+                self.window_.work(lambda: self.send_edit(item))
+
+    def send_edit(self, item):
+        """Send an edited stream to where it exists. Looked up when it runs: work before it may have created it."""
+        fresh = engine.find(self.store, item["schedule"]["id"], item["date"])
+        if fresh and any(e and e["status"] == "created" for _, e in fresh["targets"]):
+            return engine.sync(self.store, self.vault, fresh)
+        return []
 
     def update_now(self, item):
         self.window_.work(lambda: engine.sync(self.store, self.vault, item))
@@ -906,6 +918,16 @@ class SettingsPage(Page):
             ("Backup", "One file with your schedules, destinations, history and settings, to keep or to move to "
              "another computer. Your season and feast day pictures are in it; sign-ins are not.", backup),
             ("Sign-ins", f"Kept in {self.vault.where()}. Remove a destination to delete its sign-in.", None)])
+        report = QWidget()
+        line = QHBoxLayout(report)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        line.addWidget(ui.button("Copy diagnostics", clicked=self.copy_diagnostics))
+        line.addWidget(ui.button("Open the log", clicked=self.open_log))
+        self.section("When something goes wrong", [
+            ("Problem report", "The app keeps a small log on this computer and sends it nowhere. Copy diagnostics "
+             "puts the version, your system and the end of the log on the clipboard, without titles, names or "
+             "sign-ins, to paste into a report.", report)])
         self.section("About", [
             (f"{paths.APP_NAME} {paths.VERSION}", f"{paths.COPYRIGHT}. Published by {paths.PUBLISHER}. "
              "Free software under the MIT License.",
@@ -914,6 +936,14 @@ class SettingsPage(Page):
             "The computer must be on", "Streams are created by this computer at the time you chose. If it is "
             "asleep or off at that time, the app creates them as soon as it runs again, as long as the stream is "
             "still more than 10 minutes away.", icon="upcoming"))
+
+    def copy_diagnostics(self):
+        QGuiApplication.clipboard().setText(applog.diagnostics(self.store))
+        ui.tell(self, "Copy diagnostics", "Copied. Paste it into your report, and read it through before you send it.")
+
+    def open_log(self):
+        os.makedirs(applog.folder(), exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(applog.folder()))
 
     def set(self, key, value):
         self.store.settings[key] = value
@@ -1059,6 +1089,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.store, self.vault = store, vault
         self.busy = False
+        self.queue = []   # what the user asked for while the app was working: (fn, loud)
         self.last_check = None
         self.quitting = False
         self.told_tray = False
@@ -1173,11 +1204,15 @@ class MainWindow(QMainWindow):
 
     # ---- the work ----
     def check(self):
-        """Every minute: create what is due."""
+        """Every minute: create what is due (left to the next minute when the app is working)."""
+        if self.busy:
+            return
         self.work(lambda: self.background(engine.run_due))
 
     def check_all(self):
         """The Check now button: also see that what was created is still there."""
+        if self.busy:
+            return
         self.work(lambda: self.background(engine.check))
 
     def background(self, fn):
@@ -1188,26 +1223,29 @@ class MainWindow(QMainWindow):
             entries = entries + engine.banner_due(self.store, self.vault)
         except Exception as exc:   # never in the way of the scheduling
             notify.settings(self.store)["last_error"] = f"Unexpected error: {type(exc).__name__}: {exc}"
+            applog.LOG.exception("Unexpected error in the banner")
         try:
             engine.open_obs(self.store, self.vault)   # before the checks, which then find it open
         except Exception:   # never in the way of the scheduling
-            pass
+            applog.LOG.exception("Unexpected error while opening OBS")
         if winsetup.supported():
             try:
                 winsetup.sync_wake(self.store)
             except Exception:
-                pass
+                applog.LOG.exception("Unexpected error in the wake task")
         notify.after(self.store, self.vault, entries)
         try:
             updates.check(self.store)
         except Exception:   # never in the way of the scheduling
-            pass
+            applog.LOG.exception("Unexpected error in the look for a new version")
         return entries
 
     def work(self, fn, loud=False):
         """Run engine work off the window's thread, one at a time, then show what happened. With loud,
-        an error is also shown in a message box (for what the user just asked for)."""
+        an error is also shown in a message box (for what the user just asked for). Asked while the app is
+        working, it is done right after."""
         if self.busy:
+            self.queue.append((fn, loud))
             return
         self.loud = loud
         self.busy = True
@@ -1217,6 +1255,13 @@ class MainWindow(QMainWindow):
         ui.run_async(fn, self.worked)
 
     def worked(self, entries, error):
+        try:
+            self.show_result(entries, error)
+        finally:
+            if self.queue and not self.busy:
+                self.work(*self.queue.pop(0))
+
+    def show_result(self, entries, error):
         self.busy = False
         self.beam.set_busy(False)
         self.last_check = datetime.now()
@@ -1237,10 +1282,14 @@ class MainWindow(QMainWindow):
             self.tray.showMessage("A new version is available", f"Stream Scheduler {new['version']}. Open the app "
                                                                 "for the link.", QSystemTrayIcon.Information)
         streams = [e for e in entries if e["kind"] != "banner"]   # the banner has its own words (notify.py)
-        made = [e for e in streams if e["status"] == "created"]
+        made = [e for e in streams if e["status"] == "created" and not e.get("unsent")]
+        unsent = [e for e in streams if e.get("unsent")]
         failed = [e for e in streams if e["status"] == "failed" and not e.get("waiting")]
-        if self.tray and (made or failed or error):
-            if failed or error:
+        if self.tray and (made or failed or unsent or error):
+            if unsent and not failed and not error:
+                self.tray.showMessage("A change could not be sent", f"{unsent[0]['title']}: {unsent[0]['note']} The app "
+                                                                    "tries again.", QSystemTrayIcon.Warning)
+            elif failed or error:
                 first = failed[0] if failed else None
                 self.tray.showMessage("A stream could not be scheduled",
                                       f"{first['title']} ({first['destination_name']}): {first['note']}" if first
