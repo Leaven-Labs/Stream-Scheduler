@@ -1,12 +1,11 @@
 name: Docker
 # Builds the container image (Dockerfile) and checks that the app works in it.
 # - On a pull request that changes it: build and check only.
-# - On a pushed tag v*, or run by hand: also publish ghcr.io/leaven-labs/stream-scheduler with the
-#   version and :latest.
+# - Called by the Release workflow after it publishes, or run by hand: also publish
+#   ghcr.io/leaven-labs/stream-scheduler with the version, and as :latest unless it is a pre-release.
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+  workflow_call:
   pull_request:
     paths: ["Dockerfile", ".dockerignore", "docker/**", "requirements.txt", ".github/workflows/docker.yml"]
 permissions:
@@ -41,12 +40,13 @@ jobs:
           test "$(docker inspect -f '{{.State.Running}}' nologin)" = false
           docker rm -f nologin
       - name: Publish
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name != 'pull_request'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           image=ghcr.io/leaven-labs/stream-scheduler
           version=$(docker run --rm --entrypoint /opt/venv/bin/python -w /opt/stream-scheduler stream-scheduler:ci -c "import paths; print(paths.VERSION)")
-          for tag in "$version" latest; do
+          case "$version" in *-*) tags="$version" ;; *) tags="$version latest" ;; esac
+          for tag in $tags; do
             docker tag stream-scheduler:ci "$image:$tag"
             docker push "$image:$tag"
           done

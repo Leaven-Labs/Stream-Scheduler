@@ -117,7 +117,7 @@
 <main class="wrap page">
   <p class="eyebrow">Stream Scheduler</p>
   <h1>Privacy policy</h1>
-  <p class="sub">Stream Scheduler, a desktop program by Leaven Labs. Last updated November 15, 2026 (version 0.0.5).</p>
+  <p class="sub">Stream Scheduler, a desktop program by Leaven Labs. Last updated December 21, 2026 (version 0.1.0).</p>
 
   <article>
   <h2>In short</h2>
@@ -126,11 +126,14 @@
 
   <h2>What the app accesses, and why</h2>
   <p><b>YouTube.</b> When you connect a channel, you sign in on Google's own page and allow the app to manage
-    your YouTube account. The app uses this only to read your channel's name and its stream keys' names, and to
-    create the scheduled live broadcasts of your schedules (their title, description, start time and
-    visibility). It does not read your videos, comments, viewers or other account data.</p>
-  <p><b>Facebook.</b> When you connect a Page, the app uses an access token for that Page only to read the
-    Page's name and to create the scheduled live videos of your schedules.</p>
+    your YouTube account. The app uses this only to read your channel's name and stream keys; to create, check, change and, when you cancel one, delete the
+    scheduled live broadcasts of your schedules (their title, description, start time, visibility, category and
+    thumbnail); to add them to a playlist you choose; and, if you switch it on, to read your channel's branding
+    settings and change its banner with the season. It does not read your comments, viewers or other account data.</p>
+  <p><b>OBS.</b> When you connect OBS Studio, the app asks it, over your own network, for its version, profiles,
+    scene collections and stream settings. To see that OBS is set to the right stream key, it compares the key in OBS
+    with your channel's keys in memory; keys are never shown, logged or saved.</p>
+  <p><b>Facebook</b> is switched off in this version: the app does not connect to it.</p>
 
   <p><b>Wix.</b> When you connect a Wix website, the app uses an API key you create to read one collection
     of that site and to write the stream's link and title into one item of it, so that your page shows the
@@ -142,30 +145,35 @@
     start time and YouTube link to that address.</p>
 
   <p><b>Alerts.</b> If you set up a way to be told (email, Discord, Slack or Pushover), the app sends
-    messages there about your streams: their title, time and link, and the reason when something failed.
+    messages there about your streams: their title, time and link, a small copy of the thumbnail, and the reason when something failed.
     They go from your computer straight to the service you chose.</p>
 
   <p><b>New versions.</b> Once a day the app asks GitHub for this project's public list of releases. The
     request carries only the app's name and version. You can switch this off in Settings.</p>
 
+  <p><b>Unattended PC (Windows).</b> If you set up automatic sign-in, Windows keeps that account's password in its
+    own protected storage. The app does not keep it, and turning automatic sign-in off deletes it.</p>
+
   <h2>Where data is kept</h2>
-  <p>Everything stays on your computer. Your schedules, the names and ids of your channel and Page, and the
-    history of created streams are in a settings file in your user folder. Sign-in tokens, client secrets, application
-    passwords, webhook addresses and the mail password
+  <p>Everything stays on your computer. Your schedules, the names and ids of your channel and website, your pictures, and the
+    history of created streams are in a settings folder in your user folder, with a small log of what the app did. The log leaves out
+    titles and sign-ins and is never sent; you can copy the end of it for a problem report. Sign-in tokens, client secrets, application
+    passwords, webhook addresses, the OBS password, the alert keys and the mail password
     are in your operating system's keychain (Windows Credential Manager, macOS Keychain, or the Linux Secret
     Service). Stream keys are not saved.</p>
 
   <h2>Who data is sent to</h2>
-  <p>The app sends requests only to Google (YouTube), Wix, Meta (Facebook), your WordPress website, a web
+  <p>The app sends requests only to Google (YouTube), Wix, your WordPress website, a web
     address you entered, and the alert services you set up, each only if you connected it, and to GitHub for
-    the list of releases unless you switched that off. All of it is encrypted in transit and does only what
+    the list of releases unless you switched that off. It also talks to OBS on your own network if you connected it; OBS does not encrypt that
+    connection. Everything else is encrypted in transit. All of it does only what
     is described above. Nothing is sent to Leaven Labs or to anyone else.</p>
 
   <h2>Removing access and deleting data</h2>
   <p>Remove a destination in the app to delete its sign-in from your computer. You can also revoke the app's
     access at any time in your
     <a href="https://myaccount.google.com/permissions">Google account's security settings</a>, for Wix by
-    deleting the API key in your Wix account, and for Facebook under Settings → Business integrations. Deleting the app's settings folder deletes everything else.</p>
+    deleting the API key in your Wix account, and for WordPress by revoking the application password. Deleting the app's settings folder deletes everything else.</p>
 
   <h2>YouTube API Services</h2>
   <p>The app uses YouTube API Services. By using it with YouTube you agree to the

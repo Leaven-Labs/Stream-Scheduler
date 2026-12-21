@@ -2,8 +2,11 @@
 damaged settings file, changes made while the app works, and the log."""
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime
 from unittest import mock
@@ -324,6 +327,32 @@ class LogTest(core.Base):
         blocked = os.path.join(self.dir.name, "file")
         open(blocked, "w").close()
         self.assertEqual(applog.start(blocked), "")
+
+
+@unittest.skipIf(sys.platform == "win32", "it would touch this account's wake task; the release build tests it there")
+class QuitTest(unittest.TestCase):
+    def test_the_app_stops_cleanly_when_asked_to(self):
+        """The real program, started and asked to quit: its exit used to crash Qt."""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "config.json"), "w", encoding="utf-8") as fh:
+                json.dump({"settings": {"update_check": False, "welcomed": True}}, fh)   # no network
+            env = {**os.environ, "STREAM_SCHEDULER_DATA_DIR": folder, "QT_QPA_PLATFORM": "offscreen"}
+            quiet = {"env": env, "cwd": root, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+            app = subprocess.Popen([sys.executable, "app.py", "--tray"], **quiet)
+            try:
+                log = os.path.join(folder, "logs", "stream-scheduler.log")
+                for _ in range(150):
+                    if os.path.exists(log):
+                        break
+                    time.sleep(0.2)
+                time.sleep(1)   # from the log's first line to listening
+                self.assertEqual(subprocess.run([sys.executable, "app.py", "--quit"], timeout=60, **quiet).returncode, 0)
+                self.assertEqual(app.wait(30), 0)
+            finally:
+                if app.poll() is None:
+                    app.kill()
+                    app.wait()
 
 
 if __name__ == "__main__":

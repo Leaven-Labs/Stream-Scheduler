@@ -250,6 +250,8 @@ def main(argv):
         QTimer.singleShot(0, lambda: QMessageBox.warning(window, paths.APP_NAME, store.recovery_text()))
     code = app.exec()
     applog.LOG.info("Stopped")
+    import shiboken6
+    shiboken6.delete(window)   # while Qt still runs: left to Python's exit, it crashes
     held.unlock()
     return code
 

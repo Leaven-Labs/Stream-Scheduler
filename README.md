@@ -3,14 +3,10 @@
 <p align="center">Schedules your weekly live streams on <b>YouTube</b> by itself, with the date of each<br>
 stream already in the title, shows the coming stream on your website, and tells you when one needs you.</p>
 
-> **v0.0.11 alpha.** YouTube scheduling and the Wix website update are confirmed on a real channel and
-> site. New in 0.0.8, **not yet tried with a real OBS or on a real Windows PC**: OBS checked (and
-> opened) before each service, and the optional Unattended PC settings on Windows. The look of 0.0.7
-> is not yet seen on a real Windows PC or Mac. New since 0.0.5 and **not yet confirmed on real accounts**: alerts (email, Discord, Slack,
-> Pushover), thumbnails, playlists and the other YouTube settings, cancelling a stream, WordPress and
-> webhook destinations, and the notice of new versions. Church year thumbnails are confirmed on a real
-> channel; new and **not yet confirmed on a real channel**: the channel banner that changes with the
-> season, and the stream's picture in "Stream scheduled" alerts. Please report what you find.
+> **Not yet confirmed outside the automated tests:** OBS checks, alerts, Unattended PC on Windows, WordPress,
+> webhooks, the seasonal channel banner and the Docker image. Try each one once before you rely on it, and please
+> [report what you find](https://github.com/Leaven-Labs/Stream-Scheduler/issues). YouTube scheduling, the Wix
+> website update and church year thumbnails are confirmed on a real channel and site.
 
 ![Upcoming streams](docs/upcoming-dark.png)
 
@@ -126,7 +122,8 @@ official APIs. There is no server of ours. So the app has to run at that time:
 - have your system's task scheduler run the program with `--run` (from source: `python app.py --run`), which creates what is due and exits.
 
 If the computer was off, the app creates the missed streams the next time it runs, as long as the
-stream is still more than 10 minutes away. A stream is never created twice.
+stream is still more than 10 minutes away. A stream it has created is not created again, also when a later change to
+it fails.
 
 ## Good to know about the platforms
 
@@ -136,7 +133,9 @@ stream is still more than 10 minutes away. A stream is never created twice.
 - **Wix.** Wix has no way for an outside app to edit an element on a page. The guide has you connect
   the page's YouTube element to a small CMS collection once (Wix's own Video Player cannot show a
   stream that has not started); the app then only changes the link in that
-  collection, which is live at once. The schedule must also send to YouTube. Publishing the whole site
+  collection, which is live at once. The schedule must also send to YouTube. When several streams are created
+  ahead, the page shows the next one, until two hours after its start or 15 minutes before the one after it,
+  whichever is sooner (WordPress too). Publishing the whole site
   after each update is an option, off by default, because it also publishes any unfinished edits.
 - **WordPress.** The guide has you put a *synced pattern* on your page once and make an application
   password; the app then replaces what is in that pattern with the new YouTube video. Needs
@@ -164,9 +163,10 @@ stream is still more than 10 minutes away. A stream is never created twice.
 | The program (Windows installer) | `%LOCALAPPDATA%\Programs\Stream Scheduler`, replaced by each update |
 | Settings, schedules, history | Windows `%APPDATA%\Stream Scheduler` · Mac `~/Library/Application Support/Stream Scheduler` · Linux `~/.config/stream-scheduler` |
 | Tokens, client secrets, webhook addresses, the mail password | Windows Credential Manager · macOS Keychain · Linux Secret Service (GNOME Keyring, KWallet) |
+| The log | the folder `logs` in the settings folder; it holds no titles or sign-ins |
 | A backup | wherever you save it (Settings → Save a backup); it holds no sign-ins |
 
-## Not in this alpha
+## Not in this version
 
 Code signing; installers for Mac and Linux; running before anyone has signed in to the computer
 (use automatic sign-in, Settings → Unattended PC);
@@ -187,6 +187,7 @@ Python and Qt (PySide6), standard library for HTTPS.
 | `obs.py`, `obslaunch.py` | OBS's remote control (obs-websocket 5): a small WebSocket client, read-only requests; finding and opening OBS on this computer |
 | `notify.py`, `updates.py` | alerts by email, Discord, Slack and Pushover; the look for a newer version |
 | `vault.py`, `store.py` | secrets in the keychain; everything else in `config.json` |
+| `applog.py` | the log, and what *Copy diagnostics* copies |
 | `ui.py`, `mainwindow.py`, `dialogs.py`, `wizards.py` | the look, the pages, the dialogs, the setup guides |
 | `Dockerfile`, `docker/` | the container: its start, the Unraid template ([docker/README.md](docker/README.md)) |
 
@@ -213,7 +214,12 @@ pip install -r requirements-build.txt
 python tools/build.py
 ```
 
+To publish a version: set it in `paths.py`, describe it in `CHANGELOG.md` and `.github/RELEASE_NOTES.md`, and run
+the Release workflow with the tag `v` + that version. It publishes the downloads and the Docker image.
+
 ## Security, license and credits
+
+To report any other problem, open an [issue](../../issues) and paste what **Settings → Copy diagnostics** gives.
 
 To report a security problem, please don't open a public issue: see [SECURITY.md](SECURITY.md).
 
