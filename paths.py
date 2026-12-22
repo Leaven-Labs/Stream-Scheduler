@@ -11,7 +11,7 @@ import sys
 
 APP_NAME = "Stream Scheduler"
 APP_SLUG = "stream-scheduler"
-VERSION = "0.0.11-alpha"
+VERSION = "0.1.0"   # with a "-" in it (0.2.0-beta) the release is published as a pre-release
 AUTHOR = "Aaron Steger"
 COPYRIGHT = f"Copyright (c) 2026 {AUTHOR}"
 PUBLISHER = "Leaven Labs"

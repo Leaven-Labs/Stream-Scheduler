@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 from email.message import EmailMessage
 from email.utils import make_msgid
 
+import applog
 import churchyear
 import engine
 import net
@@ -164,6 +165,7 @@ def send(store, vault, title, text, url="", urgent=False, image=None):
             errors.append(f"{CHANNELS[channel]}: unexpected error {type(exc).__name__}: {exc}")
     if errors:
         cfg["last_error"] = f"{datetime.now().strftime('%Y-%m-%dT%H:%M')}  " + "  ".join(errors)
+        applog.LOG.warning("alert not sent: %s", "  ".join(errors))
     elif done:
         cfg["last_error"] = ""
     return done
@@ -235,7 +237,15 @@ def report_entries(store, vault, entries):
                 urgent=True):
             for e in failed:
                 e["told"] = True
-    made = [e for e in entries if e["status"] == "created" and e["kind"] == "youtube"]   # not the banner
+    unsent = [e for e in entries if e.get("unsent") and not e.get("told")]
+    if unsent and cfg["events"]["failed"] and active(store):
+        text = "\n".join(f"{_line(store, e)}: {e['note']}" for e in unsent)
+        if send(store, vault, "A change could not be sent to YouTube", text + "\nThe stream is still scheduled as it "
+                "was. The app tries again every 15 minutes.", urgent=True):
+            for e in unsent:
+                e["told"] = True
+    made = [e for e in entries if e["status"] == "created" and e["kind"] == "youtube"   # not the banner
+            and not e.get("changed") and not e.get("unsent")]
     if made and cfg["events"]["created"] and active(store):
         for e in made:
             line = picture_line(e)
@@ -432,5 +442,6 @@ def after(store, vault, entries, now=None):
             step()
         except Exception as exc:   # reporting must never stop the scheduling
             settings(store)["last_error"] = f"Unexpected error: {type(exc).__name__}: {exc}"
+            applog.LOG.exception("Unexpected error in the alerts")
     store.save()
     return entries

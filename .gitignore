@@ -14,6 +14,9 @@ token*.json
 # The app's own data, if someone points STREAM_SCHEDULER_DATA_DIR at the repository
 config.json
 config.json.tmp
+config.json.bak
+config.json.damaged-*
+logs/
 app.lock
 cache/
 

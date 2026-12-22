@@ -17,6 +17,8 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout,
                                QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
+import applog
+import net
 import paths
 
 # "Twilight": deep indigo with a violet accent, and a coral dot for "live".
@@ -671,6 +673,7 @@ class _Job(QRunnable):
             result, error = self.fn(), None
         except Exception as exc:
             result, error = None, exc
+            applog.LOG.error("%s: %s", type(exc).__name__, exc, exc_info=not isinstance(exc, net.ApiError))
         try:
             self.signals.done.emit(result, error)
         except RuntimeError:

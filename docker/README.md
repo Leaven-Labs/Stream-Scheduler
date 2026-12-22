@@ -3,7 +3,7 @@
 The container runs the same app as the desktop version, all the time, on your server, so no computer
 has to be left on. You use the app's window in a web browser: **https://&lt;server&gt;:5800**, behind a login page.
 
-> **Alpha, and new.** The container has been built and tested, but not yet used with a real YouTube
+> **New.** The container has been built and tested, but not yet used with a real YouTube
 > channel from a server. Please report what you find.
 
 ## Unraid

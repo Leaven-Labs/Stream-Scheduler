@@ -44,6 +44,9 @@
 - **What an alert says:** the stream's title, time and link, and the reason something failed. It
   goes only to the services you set up on the Alerts page.
 - **A backup file holds no secrets**: the same as the settings file, in a place you choose.
+- **The log stays on this computer** (`logs` in the settings folder) and is never sent. It names streams by
+  date, and takes keys, tokens, mail addresses and the paths of web addresses out of every line. *Copy
+  diagnostics* puts the end of it on the clipboard: read it through before you post it.
   - Facebook (switched off in this version): `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`. Kept: the access token
     of the one Page you choose. The App secret and the user token you paste are used once and dropped.
 - **Stream keys are not saved.** A Facebook stream's key is fetched when you ask for it and put on

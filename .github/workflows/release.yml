@@ -1,14 +1,16 @@
 name: Release
 # Builds the program for Windows, macOS and Linux.
 # - On a pull request: builds only (the downloads are attached to the run), to prove the build works.
-# - Run by hand (Actions -> Release -> Run workflow) or on a pushed tag v*: also publishes a GitHub release.
+# - Run by hand (Actions -> Release -> Run workflow) or on a pushed tag v*: also publishes a GitHub release,
+#   and then the container image (docker.yml). The tag must be the version in paths.py; a version with a "-"
+#   in it (0.2.0-beta) becomes a pre-release.
 on:
   workflow_dispatch:
     inputs:
       tag:
         description: "Tag of the release to publish (created if missing)"
         required: true
-        default: v0.0.11
+        default: v0.1.0
   push:
     tags: ["v*"]
   pull_request:
@@ -16,7 +18,25 @@ on:
 permissions:
   contents: read
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version in paths.py
+        id: read
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version=$(python3 -c "import paths; print(paths.VERSION)")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag is $TAG but paths.py says $version (expected v$version)"
+            exit 1
+          fi
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +104,7 @@ jobs:
           if-no-files-found: error
   publish:
     if: github.event_name != 'pull_request'
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -97,8 +117,17 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: v${{ needs.version.outputs.version }}
         run: |
           ls -l downloads
-          gh release create "$TAG" downloads/* --target "$GITHUB_SHA" --prerelease \
-            --title "Stream Scheduler $TAG (alpha)" --notes-file .github/RELEASE_NOTES.md
+          case "$TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$TAG" downloads/* --target "$GITHUB_SHA" "$kind" \
+            --title "Stream Scheduler $TAG" --notes-file .github/RELEASE_NOTES.md
+  # Called here because a release made by a workflow does not start other workflows by its tag.
+  image:
+    if: github.event_name != 'pull_request'
+    needs: publish
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml

@@ -8,6 +8,7 @@ import os
 import re
 from datetime import datetime, time, timedelta
 
+import applog
 import churchyear
 import facebook
 import net
@@ -33,10 +34,19 @@ LOOK_AHEAD = timedelta(days=28)
 # Websites show the link of the schedule's YouTube stream, so they come after YouTube and wait for it.
 WEB = {"wix", "wordpress", "webhook"}
 ENABLED = {"youtube"} | WEB
+# These have one place that shows one stream, so streams made ahead take turns there (ahead_of). A webhook
+# is told about every stream at once.
+SITES = {"wix", "wordpress"}
+SHOWN_FOR = timedelta(hours=2)          # a website keeps a stream this long after its start ...
+SWITCH_BEFORE = timedelta(minutes=15)   # ... or until this long before the next one, when that is sooner
 
 
 class Waiting(net.ApiError):
     """Not a failure yet: a website waits for the YouTube stream whose link it shows."""
+
+
+class Turn(Waiting):
+    """A website still shows an earlier stream; this one is shown when that is over."""
 
 
 def church_day(store, when):
@@ -187,6 +197,36 @@ def youtube_options(schedule, dest, thumbnail=""):
     return options
 
 
+def _place(entry):
+    """What puts streams in order: the start, then the schedule (two that start together keep one order)."""
+    return entry["when"], entry["schedule_id"]
+
+
+def ahead_of(store, item, dest, now):
+    """The YouTube entry of an earlier stream that a website should still show instead of `item`'s, or None."""
+    mine = (item["when"].strftime("%Y-%m-%dT%H:%M"), item["schedule"]["id"])
+    for e in sorted((e for e in store.history if e["kind"] == "youtube" and e["status"] == "created"), key=_place):
+        if _place(e) >= mine:
+            break
+        schedule = store.schedule(e["schedule_id"])
+        if not (schedule and schedule.get("enabled", True) and dest["id"] in schedule.get("destinations", []) and e.get("url")):
+            continue
+        if (e["schedule_id"], e["date"]) == (item["schedule"]["id"], item["date"]):
+            continue   # this stream itself, at the time it had before it was moved
+        start = datetime.fromisoformat(e["when"])
+        if now < max(start, min(start + SHOWN_FOR, item["when"] - SWITCH_BEFORE)):
+            return e
+    return None
+
+
+def _wait_behind(store, entry):
+    """A website now shows `entry`'s stream: later streams that were shown there get their turn again."""
+    for e in store.history:
+        if e["destination_id"] == entry["destination_id"] and e["status"] == "created" and _place(e) > _place(entry):
+            redo(e, f"The website shows an earlier stream first ({entry['when'].replace('T', ' ')}).")
+            e.update(waiting=True, turn=True)
+
+
 def show_on(dest, vault, link, item, start):
     """Put a YouTube stream's link on a website. Returns {"id", "url", "note"}."""
     if dest["kind"] == "wix":
@@ -202,7 +242,9 @@ def create(store, vault, item, dest, now=None, update=False):
     """Create one stream at one destination and write the outcome to the history. Returns the entry.
 
     With update, a stream that already exists is changed in place (title, description, time) and
-    keeps its link; without it, an existing stream is never touched."""
+    keeps its link; without it, an existing stream is never touched. When a change fails, the entry
+    stays "created" with its link and is marked "unsent": the stream is still there, and run_due()
+    sends the change again. (Forgetting it would create a second stream.)"""
     now = now or datetime.now()
     schedule, when = item["schedule"], item["when"]
     old = store.entry(schedule["id"], item["date"], dest["id"]) or {}
@@ -214,6 +256,7 @@ def create(store, vault, item, dest, now=None, update=False):
     for key in ("redo", "told"):   # redo stays until it works; told: the failure was already reported
         if old.get(key):
             entry[key] = True
+    there = update and dest["kind"] == "youtube" and old.get("status") == "created" and bool(old.get("remote_id"))
     try:
         found = titles.problems(item["title"], item["description"]) if dest["kind"] == "youtube" else \
             ([] if item["title"].strip() else ["The title is empty."])
@@ -228,11 +271,12 @@ def create(store, vault, item, dest, now=None, update=False):
             token = youtube.access_token(dest["client_id"], vault.get(dest["id"], "client_secret"),
                                          vault.get(dest["id"], "refresh_token"))
             options = youtube_options(schedule, dest, item.get("thumbnail", ""))
-            exists = update and old.get("status") == "created" and youtube.broadcast(token, old["remote_id"])
-            if exists:
+            there = there and bool(youtube.broadcast(token, old["remote_id"]))
+            if there:
                 done = youtube.update_broadcast(token, old["remote_id"], item["title"], item["description"],
                                                 start, options)
                 made = {"id": old["remote_id"], "url": old["url"], **done}
+                entry["changed"] = True   # not a new stream: no "Stream scheduled" alert
             else:
                 made = youtube.create_broadcast(token, item["title"], item["description"], start, options)
         elif dest["kind"] == "facebook":
@@ -246,6 +290,9 @@ def create(store, vault, item, dest, now=None, update=False):
             if not link:
                 raise Waiting("Waiting for this schedule's YouTube stream: the website shows its link. "
                               "(The schedule must also send to a YouTube channel.)")
+            first = ahead_of(store, item, dest, now) if dest["kind"] in SITES else None
+            if first:
+                raise Turn(f"The website shows an earlier stream first ({first['when'].replace('T', ' ')}).")
             made = show_on(dest, vault, link, item, start)
         else:
             raise net.ApiError(f"Unknown kind of destination: {dest['kind']}")
@@ -257,6 +304,8 @@ def create(store, vault, item, dest, now=None, update=False):
             entry["picture_note"] = made.get("picture_note", "")
         for key in ("redo", "told"):
             entry.pop(key, None)
+        if dest["kind"] in SITES:
+            _wait_behind(store, entry)
         if dest["kind"] == "youtube" and old.get("url") and old["url"] != made["url"]:
             for other, _ in item["targets"]:   # a new stream has a new link: websites must follow
                 shown = store.entry(schedule["id"], item["date"], other["id"])
@@ -264,12 +313,28 @@ def create(store, vault, item, dest, now=None, update=False):
                     redo(shown, "The YouTube stream was created again; the website gets the new link.")
     except Waiting as exc:
         entry.update(note=str(exc), waiting=True)
+        if isinstance(exc, Turn):
+            entry["turn"] = True
     except (net.ApiError, vault_module.VaultError) as exc:
         entry["note"] = str(exc)
     except Exception as exc:  # a bug must not stop the other destinations
         entry["note"] = f"Unexpected error: {type(exc).__name__}: {exc}"
+        applog.LOG.exception("Unexpected error at %s", dest["kind"])
+    if there and entry["status"] != "created":
+        entry.update({k: old[k] for k in ("remote_id", "url", "picture", "picture_why", "picture_ok", "picture_note")
+                      if k in old}, status="created", unsent=True,
+                     note=f"A change was not sent to YouTube yet: {entry['note']}")
     store.put_entry(entry)
+    _log(entry)
     return entry
+
+
+def _log(entry):
+    """One line about what happened to a stream. Its date says which one; its title stays out of the log."""
+    fine = entry["status"] == "created" and not entry.get("unsent") or entry.get("waiting")
+    said = "waiting" if entry.get("waiting") else "change not sent" if entry.get("unsent") else entry["status"]
+    applog.LOG.log(20 if fine else 30, "%s %s %s (try %s) %s", entry["kind"], said, entry["when"],
+                   entry["attempts"], entry["note"])
 
 
 def run_due(store, vault, now=None):
@@ -286,11 +351,15 @@ def run_due(store, vault, now=None):
                 continue
             if item["when"] - now < MIN_AHEAD and dest["kind"] not in WEB:
                 continue
-            if entry and entry["status"] == "created":
+            unsent = bool(entry and entry.get("unsent"))
+            if entry and entry["status"] == "created" and not unsent:
                 continue
-            if entry and now - datetime.fromisoformat(entry["at"]) < RETRY_AFTER:
+            if entry and entry.get("turn"):   # looked at every minute, so that the website changes on time
+                if ahead_of(store, item, dest, now):
+                    continue
+            elif entry and now - datetime.fromisoformat(entry["at"]) < RETRY_AFTER:
                 continue
-            done.append(create(store, vault, item, dest, now))
+            done.append(create(store, vault, item, dest, now, update=unsent))
     refresh_pictures(store, vault, now)
     return done
 
@@ -432,6 +501,7 @@ def banner_due(store, vault, now=None):
             dest["banner_tried"] = now.strftime("%Y-%m-%dT%H:%M:%S")
         _banner_attempt(store, entry)
         store.put_entry(entry)
+        _log(entry)
         made.append(entry)
     return made
 
@@ -447,6 +517,8 @@ def verify(store, vault, now=None):
             entry = store.entry(item["schedule"]["id"], item["date"], dest["id"])
             if not entry or entry["status"] != "created":
                 continue
+            if dest["kind"] in SITES and (not link or ahead_of(store, item, dest, now)):
+                continue   # YouTube did not answer, or it is another stream's turn: nothing to compare with
             try:
                 if dest["kind"] == "youtube":
                     token = youtube.access_token(dest["client_id"], vault.get(dest["id"], "client_secret"),
@@ -464,7 +536,7 @@ def verify(store, vault, now=None):
                         redo(entry, "The website no longer showed this stream. It is updated again.")
                         gone += 1
                 elif dest["kind"] == "wordpress":
-                    if link and not wordpress.shows(dest, vault.get(dest["id"], "app_password"), link):
+                    if not wordpress.shows(dest, vault.get(dest["id"], "app_password"), link):
                         redo(entry, "The website no longer showed this stream. It is updated again.")
                         gone += 1
             except (net.ApiError, vault_module.VaultError) as exc:
@@ -821,7 +893,7 @@ def preview(store, schedule, count=3, now=None):
             if dest["kind"] == "youtube":
                 o = youtube_options(schedule, dest, picture["path"])
                 lines = [("Who can watch", o.get("privacy", "public").capitalize()),
-                         ("Starts (UTC, as YouTube is told)", recurrence.to_utc(when).strftime("%Y-%m-%d %H:%M")),
+                         ("Starts (UTC, as YouTube is told)", recurrence.to_utc(at).strftime("%Y-%m-%d %H:%M")),
                          ("Stream key", o.get("stream_title") or "chosen in YouTube Studio"),
                          ("Made for kids", "Yes" if o.get("made_for_kids") else "No"),
                          ("Starts when OBS connects", "Yes" if o.get("auto_start", True) else "No"),

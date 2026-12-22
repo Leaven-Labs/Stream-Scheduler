@@ -96,8 +96,12 @@ def run_once():
     if held is None:
         print("Stream Scheduler is already running; it does this work itself.")
         return 0
+    import applog
     import notify
+    applog.start()
     store, vault = Store(), Vault()
+    if store.recovered:
+        print(store.recovery_text())
     entries = engine.run_due(store, vault)
     try:
         entries = entries + engine.banner_due(store, vault)
@@ -113,7 +117,7 @@ def run_once():
         print(f"{e['status']:8} {e['kind']:9} {e['when']}  {e['title']}  {e['note']}")
     if not entries:
         print("Nothing is due.")
-    return 1 if any(e["status"] != "created" for e in entries) else 0
+    return 1 if any(e["status"] != "created" or e.get("unsent") for e in entries) else 0
 
 
 def uitest():
@@ -215,14 +219,15 @@ def main(argv):
         return run_once()
     if "--uitest" in argv:
         return uitest()
+    import applog
     import ui
     from mainwindow import MainWindow
+    from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QMessageBox
     from store import Store
     from vault import Vault
-    store = Store()
-    app = ui.start_app(argv, store.settings["theme"])
-    held = lock()
+    app = ui.start_app(argv, "auto")
+    held = lock()   # before the settings are read: only the copy that works may repair a damaged file
     if held is None:
         if "--unattended" in argv and tell_running(b"unattended"):
             return 0
@@ -231,6 +236,9 @@ def main(argv):
         QMessageBox.information(None, paths.APP_NAME, "Stream Scheduler is already running. Look for its icon in "
                                                       "the tray (menu bar).")
         return 0
+    applog.start()
+    store = Store()
+    ui.apply_theme(app, store.settings["theme"])
     app.setQuitOnLastWindowClosed(False)
     window = MainWindow(store, Vault())
     listen(window)
@@ -238,7 +246,12 @@ def main(argv):
         window.show()
     if "--unattended" in argv:
         window.open_unattended()
+    if store.recovered:
+        QTimer.singleShot(0, lambda: QMessageBox.warning(window, paths.APP_NAME, store.recovery_text()))
     code = app.exec()
+    applog.LOG.info("Stopped")
+    import shiboken6
+    shiboken6.delete(window)   # while Qt still runs: left to Python's exit, it crashes
     held.unlock()
     return code
 
